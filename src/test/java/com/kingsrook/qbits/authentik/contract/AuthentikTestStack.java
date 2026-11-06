@@ -62,6 +62,15 @@ public final class AuthentikTestStack
    private static final String SECRET_KEY        = "contract-test-secret-key-0123456789abcdefghijklmnop";
    public static final String SA_TOKEN_ID       = "qqq-contract-test";
 
+   ////////////////////////////////////////////////////////////////////////////
+   // Budget for anything Authentik's worker delivers asynchronously (emails, //
+   // notifications, events, blueprint applies). The waits return as soon as //
+   // the condition holds; the budget only matters on a busy shared CI       //
+   // runner, where the worker queue can lag by minutes.                     //
+   ////////////////////////////////////////////////////////////////////////////
+   public static final Duration ASYNC_TIMEOUT       = Duration.ofMinutes(3);
+   public static final Duration APPLY_TIMEOUT       = Duration.ofMinutes(10);
+
    private static AuthentikTestStack instance;
    private static volatile AuthentikTestStack starting;
    private static RuntimeException startupFailure;
@@ -120,7 +129,20 @@ public final class AuthentikTestStack
          .withNetworkAliases("postgresql")
          .withDatabaseName("authentik")
          .withUsername("authentik")
-         .withPassword("authentik-test");
+         .withPassword("authentik-test")
+         //////////////////////////////////////////////////////////////////////////
+         // jit=off: Authentik validates every policy binding in a blueprint by   //
+         // loading PolicyBindingModel.select_subclasses(), a ~20-way LEFT JOIN   //
+         // whose planner estimate (cost ~1e8 on a fresh database) is far above   //
+         // the JIT thresholds. Postgres then spends seconds JIT-compiling a      //
+         // query that runs in milliseconds: 7.6 s instead of 77 ms at 0.5 CPU.   //
+         // Nested metaapplyblueprint entries multiply it (kof22-qqq-tokens ->    //
+         // bootstrap -> oauth2-apps validates and applies oauth2-apps 8 times),  //
+         // so on a busy CI runner one apply outran the worker's 10-minute task   //
+         // limit, was killed and retried, and the stack never became ready.      //
+         // fsync=off is the Testcontainers default this command replaces.        //
+         //////////////////////////////////////////////////////////////////////////
+         .withCommand("postgres", "-c", "fsync=off", "-c", "jit=off");
 
       mailpit = new GenericContainer<>(DockerImageName.parse(mailpitImage))
          .withNetwork(network)
@@ -267,8 +289,8 @@ public final class AuthentikTestStack
          // the worker drain ALL blueprint work first, then re-apply ours one at  //
          // a time in dependency order, never enqueueing while an apply is still  //
          // pending (piling up applies only deepens the backlog and the lock      //
-         // contention). A cold, shared CI runner can need well over 8 minutes   //
-         // for the built-in storm, hence the 15-minute budget.                   //
+         // contention). With Postgres JIT off this takes ~1.5 minutes even at   //
+         // 0.5 CPU; the 15-minute budget is headroom for a saturated runner.    //
          //////////////////////////////////////////////////////////////////////////
          waitFor(Duration.ofMinutes(15), "all three kof22 blueprints applied", () ->
          {
@@ -528,7 +550,7 @@ public final class AuthentikTestStack
       JSONObject before      = blueprint(name);
       String     lastApplied = before.optString("last_applied", "");
       admin().post("/managed/blueprints/" + before.getString("pk") + "/apply/", new JSONObject());
-      waitFor(Duration.ofMinutes(3), "blueprint " + name + " re-applied", () ->
+      waitFor(APPLY_TIMEOUT, "blueprint " + name + " re-applied", () ->
       {
          JSONObject now = blueprint(name);
          return (!now.optString("last_applied", "").equals(lastApplied) && "successful".equals(now.optString("status")));

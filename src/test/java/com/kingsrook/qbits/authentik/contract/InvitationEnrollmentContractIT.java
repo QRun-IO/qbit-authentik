@@ -297,7 +297,7 @@ class InvitationEnrollmentContractIT
          var result = AuthentikAdmin.forBackend(config.getApiBackendName()).execute(AdminRequest.of(AdminAction.INVITE_USER, "", "Native onboarding contract")
             .with("email", owner + "@example.test").with("name", "Invitation Contract").with("groupIds", group));
          assertThat(result.ok()).as(result.message()).isTrue();
-         AuthentikTestStack.waitFor(Duration.ofSeconds(60), "the invitation email", () ->
+         AuthentikTestStack.waitFor(AuthentikTestStack.ASYNC_TIMEOUT, "the invitation email", () ->
          {
             try(var client = HttpClient.newHttpClient())
             {
