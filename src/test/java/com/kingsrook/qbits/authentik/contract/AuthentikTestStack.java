@@ -257,35 +257,47 @@ public final class AuthentikTestStack
       TestApi admin = admin();
       try
       {
-         long[] nextRetry = { System.currentTimeMillis() + 60_000 };
-         waitFor(Duration.ofMinutes(8), "all three kof22 blueprints applied", () ->
+         //////////////////////////////////////////////////////////////////////////
+         // On first boot the worker discovers ~40 built-in blueprints and ours   //
+         // and applies them concurrently. Ours depend on objects the built-in    //
+         // ones create (managed OAuth2 scope mappings, default flows), so on a   //
+         // slow runner ours can validate first and end in "error" -- and         //
+         // Authentik never re-applies a failed blueprint whose file is           //
+         // unchanged. Concurrent applies can also deadlock in Postgres. So: let  //
+         // the worker drain ALL blueprint work first, then re-apply ours one at  //
+         // a time in dependency order, never enqueueing while an apply is still  //
+         // pending (piling up applies only deepens the backlog and the lock      //
+         // contention). A cold, shared CI runner can need well over 8 minutes   //
+         // for the built-in storm, hence the 15-minute budget.                   //
+         //////////////////////////////////////////////////////////////////////////
+         waitFor(Duration.ofMinutes(15), "all three kof22 blueprints applied", () ->
          {
-            ////////////////////////////////////////////////////////////////////
-            // built-in blueprints may race our custom dependencies on first  //
-            // boot, leaving one of ours in "error" or never applied          //
-            // ("unknown"); re-apply it (throttled).                          //
-            ////////////////////////////////////////////////////////////////////
-            if(System.currentTimeMillis() >= nextRetry[0])
+            try
             {
-               nextRetry[0] = System.currentTimeMillis() + 30_000;
+               if(blueprintWorkPending(admin))
+               {
+                  return (false);
+               }
                for(String name : List.of(INFRA_BLUEPRINT, BOOTSTRAP_BLUEPRINT, TOKEN_BLUEPRINT))
                {
-                  try
+                  JSONObject current = blueprint(name);
+                  if(current == null)
                   {
-                     JSONObject current = blueprint(name);
-                     if(current != null && List.of("error", "unknown").contains(current.optString("status")))
-                     {
-                        admin.post("/managed/blueprints/" + current.getString("pk") + "/apply/", new JSONObject());
-                     }
+                     return (false);
                   }
-                  catch(Exception e)
+                  if(!"successful".equals(current.optString("status")))
                   {
-                     // Bootstrap authentication and built-in dependencies settle after HTTP readiness.
+                     admin.post("/managed/blueprints/" + current.getString("pk") + "/apply/", new JSONObject());
+                     return (false);
                   }
                }
+               return (admin.first("/core/users/?username=" + SERVICE_ACCOUNT) != null);
             }
-            return (isSuccessful(admin, INFRA_BLUEPRINT) && isSuccessful(admin, BOOTSTRAP_BLUEPRINT) && isSuccessful(admin, TOKEN_BLUEPRINT)
-               && admin.first("/core/users/?username=" + SERVICE_ACCOUNT) != null);
+            catch(Exception e)
+            {
+               // Bootstrap authentication and built-in dependencies settle after HTTP readiness.
+               return (false);
+            }
          });
       }
       catch(IllegalStateException e)
@@ -521,6 +533,26 @@ public final class AuthentikTestStack
          JSONObject now = blueprint(name);
          return (!now.optString("last_applied", "").equals(lastApplied) && "successful".equals(now.optString("status")));
       });
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the worker still has blueprint discovery or apply tasks that are
+    ** queued or in progress (unknown counts as pending).
+    *******************************************************************************/
+   private static boolean blueprintWorkPending(TestApi admin)
+   {
+      for(String actor : List.of("authentik.blueprints.v1.tasks.blueprints_discovery", "authentik.blueprints.v1.tasks.apply_blueprint"))
+      {
+         TestApi.Response response = admin.get("/tasks/tasks/?page_size=1&actor_name=" + actor
+            + "&aggregated_status=queued&aggregated_status=consumed&aggregated_status=preprocess&aggregated_status=running&aggregated_status=postprocess");
+         if(response.status() != 200 || response.json().getJSONObject("pagination").getInt("count") > 0)
+         {
+            return (true);
+         }
+      }
+      return (false);
    }
 
 
