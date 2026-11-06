@@ -82,6 +82,34 @@ class BlueprintReapplyIT
       ///////////////////////////////////////////////////////////////////////
       String identityAdmins = admin.groupPk("identity-admins");
       String kof22Admins    = admin.groupPk("kof22-admins");
+      String roleUuid       = admin.first("/rbac/roles/?name=" + SERVICE_ACCOUNT).getString("pk");
+      try
+      {
+         assertEditsSurviveReapply(member, identityAdmins, kof22Admins, roleUuid);
+      }
+      finally
+      {
+         //////////////////////////////////////////////////////////////////
+         // put the seed state back as the bootstrap created it, even if  //
+         // an assertion or re-apply failed, so later contract tests on   //
+         // the shared stack do not inherit this test's edits             //
+         //////////////////////////////////////////////////////////////////
+         admin.post("/core/groups/" + identityAdmins + "/remove_user/", new JSONObject().put("pk", member));
+         admin.post("/core/groups/" + kof22Admins + "/remove_user/", new JSONObject().put("pk", member));
+         admin.patch("/core/groups/" + kof22Admins + "/", new JSONObject().put("attributes", new JSONObject()));
+         admin.patch("/core/groups/" + identityAdmins + "/", new JSONObject().put("attributes",
+            new JSONObject().put("qqq.io/permissions", new JSONArray().put("authentik.*")).put("qqq.io/app-access", new JSONArray().put("kof22-website-prod"))));
+         admin.post("/rbac/permissions/assigned_by_roles/" + roleUuid + "/assign/", new JSONObject().put("permissions", new JSONArray().put("authentik_core.view_user")));
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Body of (c); the caller restores the seed state.
+    *******************************************************************************/
+   private void assertEditsSurviveReapply(int member, String identityAdmins, String kof22Admins, String roleUuid)
+   {
       assertThat(admin.post("/core/groups/" + identityAdmins + "/add_user/", new JSONObject().put("pk", member)).status()).isEqualTo(204);
       assertThat(admin.post("/core/groups/" + kof22Admins + "/add_user/", new JSONObject().put("pk", member)).status()).isEqualTo(204);
       assertThat(admin.patch("/core/groups/" + kof22Admins + "/", new JSONObject().put("attributes",
@@ -89,7 +117,6 @@ class BlueprintReapplyIT
       assertThat(admin.patch("/core/groups/" + identityAdmins + "/", new JSONObject().put("attributes",
          new JSONObject().put("qqq.io/permissions", new JSONArray().put("authentik.*").put("cms.publish")).put("qqq.io/app-access", new JSONArray().put("kof22-website-prod")))).status()).isEqualTo(200);
 
-      String roleUuid = admin.first("/rbac/roles/?name=" + SERVICE_ACCOUNT).getString("pk");
       try
       {
          assertThat(admin.patch("/rbac/permissions/assigned_by_roles/" + roleUuid + "/unassign/", new JSONObject().put("permissions", new JSONArray().put("authentik_core.view_user"))).status()).isEqualTo(204);
@@ -113,15 +140,6 @@ class BlueprintReapplyIT
       JSONObject serviceAccount = admin.first("/core/users/?username=" + SERVICE_ACCOUNT + "&include_roles=true");
       assertThat(BootstrapBlueprintIT.names(serviceAccount.getJSONArray("roles_obj"))).containsExactly(SERVICE_ACCOUNT);
       assertThat(admin.first("/core/users/?username=" + BREAK_GLASS).getBoolean("is_superuser")).isTrue();
-
-      ///////////////////////////////////////////////////////////
-      // put the seed groups back as the bootstrap created them //
-      ///////////////////////////////////////////////////////////
-      admin.post("/core/groups/" + identityAdmins + "/remove_user/", new JSONObject().put("pk", member));
-      admin.post("/core/groups/" + kof22Admins + "/remove_user/", new JSONObject().put("pk", member));
-      admin.patch("/core/groups/" + kof22Admins + "/", new JSONObject().put("attributes", new JSONObject()));
-      admin.patch("/core/groups/" + identityAdmins + "/", new JSONObject().put("attributes",
-         new JSONObject().put("qqq.io/permissions", new JSONArray().put("authentik.*")).put("qqq.io/app-access", new JSONArray().put("kof22-website-prod"))));
    }
 
 

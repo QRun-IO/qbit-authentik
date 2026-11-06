@@ -63,6 +63,7 @@ public final class AuthentikTestStack
    public static final String SA_TOKEN_ID       = "qqq-contract-test";
 
    private static AuthentikTestStack instance;
+   private static volatile AuthentikTestStack starting;
    private static RuntimeException startupFailure;
 
    private final Network                         network = Network.newNetwork();
@@ -202,6 +203,7 @@ public final class AuthentikTestStack
     *******************************************************************************/
    private void start()
    {
+      starting = this;
       postgres.start();
       mailpit.start();
       server.start();
@@ -579,7 +581,49 @@ public final class AuthentikTestStack
             break;
          }
       }
+      AuthentikTestStack stack = starting;
+      if(stack != null)
+      {
+         stack.printTaskDiagnostics();
+      }
       throw (new IllegalStateException("Timed out waiting for " + what));
+   }
+
+
+
+   /*******************************************************************************
+    ** Print the Authentik worker queue (most waits depend on worker tasks:
+    ** blueprint applies, emails, notifications), so a timeout says whether
+    ** the worker was busy, stuck or failing, and on what.
+    *******************************************************************************/
+   private void printTaskDiagnostics()
+   {
+      try
+      {
+         TestApi admin = admin();
+         System.err.println("authentik tasks status: " + admin.get("/tasks/tasks/status/").body());
+         for(String state : List.of("running", "consumed", "queued", "warning", "error"))
+         {
+            TestApi.Response tasks = admin.get("/tasks/tasks/?page_size=20&aggregated_status=" + state);
+            for(Object o : tasks.results())
+            {
+               JSONObject task = (JSONObject) o;
+               StringBuilder logs = new StringBuilder();
+               for(Object l : task.optJSONArray("logs") == null ? new org.json.JSONArray() : task.getJSONArray("logs"))
+               {
+                  JSONObject log = (JSONObject) l;
+                  logs.append(" | ").append(log.optString("log_level")).append(": ").append(log.optString("event"))
+                     .append(" ").append(String.valueOf(log.optJSONObject("attributes")).substring(0, Math.min(400, String.valueOf(log.optJSONObject("attributes")).length())));
+               }
+               System.err.println("authentik task [" + state + "] " + task.optString("actor_name") + " uid=" + task.optString("uid") + " mtime=" + task.optString("mtime")
+                  + " eta=" + task.optString("eta") + " retries=" + task.optInt("retries") + logs);
+            }
+         }
+      }
+      catch(RuntimeException e)
+      {
+         System.err.println("authentik task diagnostics unavailable: " + e);
+      }
    }
 
 }
