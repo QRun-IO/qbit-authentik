@@ -255,9 +255,36 @@ public final class AuthentikTestStack
       TestApi admin = admin();
       try
       {
+         long[] nextRetry = { System.currentTimeMillis() + 60_000 };
          waitFor(Duration.ofMinutes(8), "all three kof22 blueprints applied", () ->
-            isSuccessful(admin, INFRA_BLUEPRINT) && isSuccessful(admin, BOOTSTRAP_BLUEPRINT) && isSuccessful(admin, TOKEN_BLUEPRINT)
+         {
+            ////////////////////////////////////////////////////////////////////
+            // built-in blueprints may race our custom dependencies on first  //
+            // boot, leaving one of ours in "error" or never applied          //
+            // ("unknown"); re-apply it (throttled).                          //
+            ////////////////////////////////////////////////////////////////////
+            if(System.currentTimeMillis() >= nextRetry[0])
+            {
+               nextRetry[0] = System.currentTimeMillis() + 30_000;
+               for(String name : List.of(INFRA_BLUEPRINT, BOOTSTRAP_BLUEPRINT, TOKEN_BLUEPRINT))
+               {
+                  try
+                  {
+                     JSONObject current = blueprint(name);
+                     if(current != null && List.of("error", "unknown").contains(current.optString("status")))
+                     {
+                        admin.post("/managed/blueprints/" + current.getString("pk") + "/apply/", new JSONObject());
+                     }
+                  }
+                  catch(Exception e)
+                  {
+                     // Bootstrap authentication and built-in dependencies settle after HTTP readiness.
+                  }
+               }
+            }
+            return (isSuccessful(admin, INFRA_BLUEPRINT) && isSuccessful(admin, BOOTSTRAP_BLUEPRINT) && isSuccessful(admin, TOKEN_BLUEPRINT)
                && admin.first("/core/users/?username=" + SERVICE_ACCOUNT) != null);
+         });
       }
       catch(IllegalStateException e)
       {
@@ -278,8 +305,16 @@ public final class AuthentikTestStack
          }
          try
          {
-            worker.getLogs().lines().filter(line -> line.contains("blueprint") && (line.contains("error") || line.contains("warning") || line.contains("fail")))
+            worker.getLogs().lines().filter(line -> (line.contains("blueprint") && (line.contains("error") || line.contains("warning") || line.contains("fail")))
+               || line.contains("\"level\": \"error\"") || line.contains("Traceback"))
+               .filter(line -> !line.contains("clear_failed_blueprints"))
                .limit(60).forEach(line -> System.err.println("worker: " + line));
+            ////////////////////////////////////////////////////////////////
+            // blueprints re-applied through the API run in the server    //
+            ////////////////////////////////////////////////////////////////
+            server.getLogs().lines().filter(line -> line.contains("\"level\": \"error\"") || line.contains("\"level\": \"warning\"") || line.contains("Traceback"))
+               .filter(line -> !line.contains("Base URL is not configured"))
+               .limit(60).forEach(line -> System.err.println("server: " + line));
          }
          catch(RuntimeException unavailable)
          {
