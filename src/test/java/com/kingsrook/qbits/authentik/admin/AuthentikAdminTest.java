@@ -542,6 +542,34 @@ class AuthentikAdminTest
 
 
    /*******************************************************************************
+    ** Creation-time identity grants obey the same second-person gate as edits.
+    *******************************************************************************/
+   @Test
+   void creatingGroupWithIdentityPermissionsNeedsASecondPerson() throws QException
+   {
+      AdminRequest request = AdminRequest.of(AdminAction.CREATE_GROUP, "", "synthetic approval check")
+         .with("name", "synthetic-identity-readers").with("permissions", "authentik.users.read");
+      AuthentikAdmin.AdminResult queued = run(request);
+      assertThat(queued.ok()).as(queued.message()).isTrue();
+      assertThat(queued.pending()).isTrue();
+      assertThat(t.writes()).isEmpty();
+      List<QRecord> approvals = rows(AuthentikLocalTables.APPROVAL_REQUEST);
+      assertThat(approvals).hasSize(1);
+      java.io.Serializable id = approvals.get(0).getValue("id");
+      assertThat(t.admin().approve(id).ok()).isFalse();
+      assertThat(t.writes()).isEmpty();
+      t.loginAs("second@example.test", IdentityPermission.APPROVE, IdentityPermission.GROUPS_MANAGE);
+      AuthentikAdmin.AdminResult approved = t.admin().approve(id);
+      assertThat(approved.ok()).as(approved.message()).isTrue();
+      assertThat(t.authentik.groupByName("synthetic-identity-readers").getJSONObject("attributes")
+         .getJSONArray("qqq.io/permissions").toList()).containsExactly("authentik.users.read");
+      assertThat(rows(AuthentikLocalTables.APPROVAL_REQUEST).get(0).getValueString("status")).isEqualTo("APPROVED");
+      assertThat(t.admin().approve(id).ok()).isFalse();
+   }
+
+
+
+   /*******************************************************************************
     ** Re-parenting: loops and superuser parents are refused.
     *******************************************************************************/
    @Test
