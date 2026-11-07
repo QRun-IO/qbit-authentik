@@ -62,7 +62,17 @@ public final class AuthentikTestStack
    private static final String SECRET_KEY        = "contract-test-secret-key-0123456789abcdefghijklmnop";
    public static final String SA_TOKEN_ID       = "qqq-contract-test";
 
+   ////////////////////////////////////////////////////////////////////////////
+   // Budget for anything Authentik's worker delivers asynchronously (emails, //
+   // notifications, events, blueprint applies). The waits return as soon as //
+   // the condition holds; the budget only matters on a busy shared CI       //
+   // runner, where the worker queue can lag by minutes.                     //
+   ////////////////////////////////////////////////////////////////////////////
+   public static final Duration ASYNC_TIMEOUT       = Duration.ofMinutes(3);
+   public static final Duration APPLY_TIMEOUT       = Duration.ofMinutes(10);
+
    private static AuthentikTestStack instance;
+   private static volatile AuthentikTestStack starting;
    private static RuntimeException startupFailure;
 
    private final Network                         network = Network.newNetwork();
@@ -119,7 +129,20 @@ public final class AuthentikTestStack
          .withNetworkAliases("postgresql")
          .withDatabaseName("authentik")
          .withUsername("authentik")
-         .withPassword("authentik-test");
+         .withPassword("authentik-test")
+         //////////////////////////////////////////////////////////////////////////
+         // jit=off: Authentik validates every policy binding in a blueprint by   //
+         // loading PolicyBindingModel.select_subclasses(), a ~20-way LEFT JOIN   //
+         // whose planner estimate (cost ~1e8 on a fresh database) is far above   //
+         // the JIT thresholds. Postgres then spends seconds JIT-compiling a      //
+         // query that runs in milliseconds: 7.6 s instead of 77 ms at 0.5 CPU.   //
+         // Nested metaapplyblueprint entries multiply it (kof22-qqq-tokens ->    //
+         // bootstrap -> oauth2-apps validates and applies oauth2-apps 8 times),  //
+         // so on a busy CI runner one apply outran the worker's 10-minute task   //
+         // limit, was killed and retried, and the stack never became ready.      //
+         // fsync=off is the Testcontainers default this command replaces.        //
+         //////////////////////////////////////////////////////////////////////////
+         .withCommand("postgres", "-c", "fsync=off", "-c", "jit=off");
 
       mailpit = new GenericContainer<>(DockerImageName.parse(mailpitImage))
          .withNetwork(network)
@@ -202,6 +225,7 @@ public final class AuthentikTestStack
     *******************************************************************************/
    private void start()
    {
+      starting = this;
       postgres.start();
       mailpit.start();
       server.start();
@@ -255,35 +279,47 @@ public final class AuthentikTestStack
       TestApi admin = admin();
       try
       {
-         long[] nextRetry = { System.currentTimeMillis() + 60_000 };
-         waitFor(Duration.ofMinutes(8), "all three kof22 blueprints applied", () ->
+         //////////////////////////////////////////////////////////////////////////
+         // On first boot the worker discovers ~40 built-in blueprints and ours   //
+         // and applies them concurrently. Ours depend on objects the built-in    //
+         // ones create (managed OAuth2 scope mappings, default flows), so on a   //
+         // slow runner ours can validate first and end in "error" -- and         //
+         // Authentik never re-applies a failed blueprint whose file is           //
+         // unchanged. Concurrent applies can also deadlock in Postgres. So: let  //
+         // the worker drain ALL blueprint work first, then re-apply ours one at  //
+         // a time in dependency order, never enqueueing while an apply is still  //
+         // pending (piling up applies only deepens the backlog and the lock      //
+         // contention). With Postgres JIT off this takes ~1.5 minutes even at   //
+         // 0.5 CPU; the 15-minute budget is headroom for a saturated runner.    //
+         //////////////////////////////////////////////////////////////////////////
+         waitFor(Duration.ofMinutes(15), "all three kof22 blueprints applied", () ->
          {
-            ////////////////////////////////////////////////////////////////////
-            // built-in blueprints may race our custom dependencies on first  //
-            // boot, leaving one of ours in "error" or never applied          //
-            // ("unknown"); re-apply it (throttled).                          //
-            ////////////////////////////////////////////////////////////////////
-            if(System.currentTimeMillis() >= nextRetry[0])
+            try
             {
-               nextRetry[0] = System.currentTimeMillis() + 30_000;
+               if(blueprintWorkPending(admin))
+               {
+                  return (false);
+               }
                for(String name : List.of(INFRA_BLUEPRINT, BOOTSTRAP_BLUEPRINT, TOKEN_BLUEPRINT))
                {
-                  try
+                  JSONObject current = blueprint(name);
+                  if(current == null)
                   {
-                     JSONObject current = blueprint(name);
-                     if(current != null && List.of("error", "unknown").contains(current.optString("status")))
-                     {
-                        admin.post("/managed/blueprints/" + current.getString("pk") + "/apply/", new JSONObject());
-                     }
+                     return (false);
                   }
-                  catch(Exception e)
+                  if(!"successful".equals(current.optString("status")))
                   {
-                     // Bootstrap authentication and built-in dependencies settle after HTTP readiness.
+                     admin.post("/managed/blueprints/" + current.getString("pk") + "/apply/", new JSONObject());
+                     return (false);
                   }
                }
+               return (admin.first("/core/users/?username=" + SERVICE_ACCOUNT) != null);
             }
-            return (isSuccessful(admin, INFRA_BLUEPRINT) && isSuccessful(admin, BOOTSTRAP_BLUEPRINT) && isSuccessful(admin, TOKEN_BLUEPRINT)
-               && admin.first("/core/users/?username=" + SERVICE_ACCOUNT) != null);
+            catch(Exception e)
+            {
+               // Bootstrap authentication and built-in dependencies settle after HTTP readiness.
+               return (false);
+            }
          });
       }
       catch(IllegalStateException e)
@@ -514,11 +550,31 @@ public final class AuthentikTestStack
       JSONObject before      = blueprint(name);
       String     lastApplied = before.optString("last_applied", "");
       admin().post("/managed/blueprints/" + before.getString("pk") + "/apply/", new JSONObject());
-      waitFor(Duration.ofMinutes(3), "blueprint " + name + " re-applied", () ->
+      waitFor(APPLY_TIMEOUT, "blueprint " + name + " re-applied", () ->
       {
          JSONObject now = blueprint(name);
          return (!now.optString("last_applied", "").equals(lastApplied) && "successful".equals(now.optString("status")));
       });
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the worker still has blueprint discovery or apply tasks that are
+    ** queued or in progress (unknown counts as pending).
+    *******************************************************************************/
+   private static boolean blueprintWorkPending(TestApi admin)
+   {
+      for(String actor : List.of("authentik.blueprints.v1.tasks.blueprints_discovery", "authentik.blueprints.v1.tasks.apply_blueprint"))
+      {
+         TestApi.Response response = admin.get("/tasks/tasks/?page_size=1&actor_name=" + actor
+            + "&aggregated_status=queued&aggregated_status=consumed&aggregated_status=preprocess&aggregated_status=running&aggregated_status=postprocess");
+         if(response.status() != 200 || response.json().getJSONObject("pagination").getInt("count") > 0)
+         {
+            return (true);
+         }
+      }
+      return (false);
    }
 
 
@@ -579,7 +635,49 @@ public final class AuthentikTestStack
             break;
          }
       }
+      AuthentikTestStack stack = starting;
+      if(stack != null)
+      {
+         stack.printTaskDiagnostics();
+      }
       throw (new IllegalStateException("Timed out waiting for " + what));
+   }
+
+
+
+   /*******************************************************************************
+    ** Print the Authentik worker queue (most waits depend on worker tasks:
+    ** blueprint applies, emails, notifications), so a timeout says whether
+    ** the worker was busy, stuck or failing, and on what.
+    *******************************************************************************/
+   private void printTaskDiagnostics()
+   {
+      try
+      {
+         TestApi admin = admin();
+         System.err.println("authentik tasks status: " + admin.get("/tasks/tasks/status/").body());
+         for(String state : List.of("running", "consumed", "queued", "warning", "error"))
+         {
+            TestApi.Response tasks = admin.get("/tasks/tasks/?page_size=20&aggregated_status=" + state);
+            for(Object o : tasks.results())
+            {
+               JSONObject task = (JSONObject) o;
+               StringBuilder logs = new StringBuilder();
+               for(Object l : task.optJSONArray("logs") == null ? new org.json.JSONArray() : task.getJSONArray("logs"))
+               {
+                  JSONObject log = (JSONObject) l;
+                  logs.append(" | ").append(log.optString("log_level")).append(": ").append(log.optString("event"))
+                     .append(" ").append(String.valueOf(log.optJSONObject("attributes")).substring(0, Math.min(400, String.valueOf(log.optJSONObject("attributes")).length())));
+               }
+               System.err.println("authentik task [" + state + "] " + task.optString("actor_name") + " uid=" + task.optString("uid") + " mtime=" + task.optString("mtime")
+                  + " eta=" + task.optString("eta") + " retries=" + task.optInt("retries") + logs);
+            }
+         }
+      }
+      catch(RuntimeException e)
+      {
+         System.err.println("authentik task diagnostics unavailable: " + e);
+      }
    }
 
 }
