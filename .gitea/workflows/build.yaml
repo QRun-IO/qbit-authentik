@@ -5,3 +5,6 @@ jobs:
   maven:
     uses: self:KofTwentyTwo/ci-workflows/.gitea/workflows/maven.yaml@v1
     secrets: inherit
+    with:
+      # Starts a full Authentik stack per build: use the large runners.
+      runner: container-build-large
