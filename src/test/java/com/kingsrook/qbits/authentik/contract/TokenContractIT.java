@@ -424,7 +424,7 @@ class TokenContractIT
       tokens.add(ordinaryToken);
       String ordinaryEvent = setKeyEvent(ordinaryToken);
       String protectedEvent = setKeyEvent(protectedToken);
-      AuthentikTestStack.waitFor(Duration.ofSeconds(60), "protected-token local notification", () ->
+      AuthentikTestStack.waitFor(AuthentikTestStack.ASYNC_TIMEOUT, "protected-token local notification", () ->
          notifications(protectedOwner, protectedEvent).length() > 0);
       Instant deadline = Instant.now().plusSeconds(60);
       do
@@ -489,7 +489,7 @@ class TokenContractIT
       users.add(servicePk);
       tokens.add("service-account-" + created.getString("username") + "-password");
       String[] eventPk = { null };
-      AuthentikTestStack.waitFor(Duration.ofSeconds(30), "service-account model_created event", () ->
+      AuthentikTestStack.waitFor(AuthentikTestStack.ASYNC_TIMEOUT, "service-account model_created event", () ->
       {
          JSONArray events = admin.getOk("/events/events/?action=model_created&ordering=-created&page_size=50&username="
             + TestApi.encode(AuthentikTestStack.SERVICE_ACCOUNT)).getJSONArray("results");
@@ -504,7 +504,7 @@ class TokenContractIT
          }
          return (false);
       });
-      AuthentikTestStack.waitFor(Duration.ofSeconds(60), "service-account creation notification", () ->
+      AuthentikTestStack.waitFor(AuthentikTestStack.ASYNC_TIMEOUT, "service-account creation notification", () ->
          notifications(member, eventPk[0]).length() > 0);
    }
 
@@ -778,7 +778,7 @@ class TokenContractIT
       String[] found = { null };
       try
       {
-      AuthentikTestStack.waitFor(Duration.ofSeconds(30), "token model_updated event", () ->
+      AuthentikTestStack.waitFor(AuthentikTestStack.ASYNC_TIMEOUT, "token model_updated event", () ->
       {
          //////////////////////////////////////////////////////////////////////
          // set_key logs model_to_dict(token): identifier, intent, user (key  //
