@@ -1,6 +1,6 @@
 # QQQ policy format
 
-Version 1.0.0 of the policy documents that `qbit-authentik` reads and writes. The design is in [DESIGN.md §12](DESIGN.md#12-policies-iam-style-permission-statements-revision-5).
+Version 1.1.0 of the policy documents that `qbit-authentik` reads and writes. The design is in [DESIGN.md §12](DESIGN.md#12-policies-iam-style-permission-statements-revision-5).
 
 A **policy** grants QQQ permissions to the members of an Authentik group. It is stored on the group as an attribute. At sign-in, the policies of all the user's groups, including inherited parent groups, become QQQ session permissions.
 
@@ -9,7 +9,7 @@ A **policy** grants QQQ permissions to the members of an Authentik group. It is 
 ```json
 {
   "PolicySpec": "qqq-iam",
-  "PolicyVersion": "1.0.0",
+  "PolicyVersion": "1.1.0",
   "Statement": [
     {
       "Effect": "Allow",
@@ -28,11 +28,12 @@ A **policy** grants QQQ permissions to the members of an Authentik group. It is 
 | Field | Type | Rule |
 |---|---|---|
 | `PolicySpec` | string | Must equal the app's configured spec name (`policySpec`, default `qqq-iam`) |
-| `PolicyVersion` | string, semver | Must equal the supported version (`policyVersion`, default `1.0.0`) |
+| `PolicyVersion` | string, semver | Must equal the supported version (`policyVersion`, default `1.1.0`) |
 | `Statement` | array of statements | May be empty (grants nothing) |
-| `Statement[].Effect` | string | `Allow` (the only effect in 1.0.0) |
-| `Statement[].Action` | array of strings | Each one of `hasAccess`, `read`, `insert`, `edit`, `delete`, `*`, or a table feature name registered for every listed resource |
-| `Statement[].Resource` | array of strings | Either `*` with exactly `Action: ["*"]`, or a QQQ permission base name matching `[A-Za-z0-9_]+`: a table, process, app, report or widget name (or its custom `permissionBaseName`) |
+| `Statement[].Effect` | string | `Allow` or `Deny` |
+| `Statement[].Action` | array of strings | Each one of `hasAccess`, `read`, `insert`, `edit`, `delete`, `*`, or a table feature name registered for every listed resource (for a prefix resource: for at least one match) |
+| `Statement[].Resource` | array of strings | `*` with exactly `Action: ["*"]`; a prefix such as `utils_*`; or a QQQ permission base name matching `[A-Za-z0-9_]+`: a table, process, app, report or widget name (or its custom `permissionBaseName`) |
+| `Statement[].Permission` | array of strings | Instead of `Action` and `Resource`: exact permission names, including dotted names such as `authentik.users.manage.hasAccess` or `cdn.purge` |
 
 ## Meaning
 
@@ -56,7 +57,23 @@ Features are generic strings, discovered by matching `PermissionsHelper.getAllAv
 
 A grant that QQQ never checks (for example `hasAccess` on a table with insert/edit/delete permissions) is harmless.
 
-**Not in 1.0.0:** `Deny`, prefix resources, wildcard resources other than the full-access form below, conditions, and field-level rules. Named permissions such as `authentik.users.manage` cannot be written as a resource, because they contain dots. Explicit named grants stay in the group attribute `qqq.io/permissions`; full access includes them in session form.
+**Not in 1.1.0:** conditions and field-level rules. Any statement key other than `Effect`, `Action`, `Resource` and `Permission` rejects the document, because a parser that silently dropped a `Condition` would turn a conditional statement into an unconditional one. Named permissions such as `authentik.users.manage` cannot be written as a resource, because they contain dots; use the `Permission` key (next section). Explicit named grants may also stay in the group attribute `qqq.io/permissions`; full access includes them in session form.
+
+## Deny, prefixes and named permissions (1.1.0)
+
+**Evaluation.** Across all of a user's groups (direct and inherited), the result is the union of every `Allow` expansion minus the union of every `Deny` expansion. A `Deny` anywhere wins. There is no ordering, no specificity and no per-group precedence, so any result is explained by listing the statements that matched. Both sets are expanded against the live QQQ instance at sign-in, so a `Deny` on `billing_*` also covers a billing table added later.
+
+**Prefix resources.** `utils_*` matches every resource whose base name starts with `utils_`: the part before the final `.action` of a permission name, containing no dot. It does not match `utilsboard`. A prefix must have at least two characters before the `*`, end its literal part in `_`, and have the `*` as the last character; `u*`, `utils*` and `*_log` reject the document. `Action: ["*"]` on a prefix means the five standard actions for each match, exactly as on a named resource. A feature action grants only on matches that register it, and a statement whose feature action matches no resource is rejected at save.
+
+**`Deny` and `*`.** For `Allow`, `Action: ["*"]` is the five standard actions only. For `Deny` it means **every action, including table features and `write`**, for each match. Otherwise denying `utils_log` under full access would leave `utils_log.analyze` granted. A `Deny` is therefore always at least as broad as the `Allow` it is written to cancel. `Resource: ["*"]` still requires `Action: ["*"]`, for `Deny` as for `Allow`.
+
+**Named permissions.** A statement may carry `Permission: [...]` instead of `Action` and `Resource`, giving exact permission names. It works under `Allow` and `Deny`, and is the only way to deny a dotted permission such as `authentik.users.manage.hasAccess` or a host name such as `cdn.purge` that full access includes. Mixing `Permission` with `Action` or `Resource` in one statement rejects the document.
+
+**Zero matches.** At sign-in a prefix or named permission that matches nothing expands to nothing. When an operator saves a document, any prefix, feature or named permission that matches nothing in the current instance is rejected ("matches nothing"), for `Allow` and for `Deny`. A mistyped `Deny` that silently does nothing is the dangerous case, so it is refused at the point where someone can fix it.
+
+**Editing.** Adding a `Deny` is always allowed to an operator with policy management. Removing a `Deny` is a grant: the operator must hold every permission it was withholding and must not be denied any of them themselves.
+
+The golden vectors in `src/test/resources/policy-vectors-1.1.0.json` define these rules over a small fixed permission universe. Every implementation of the grammar must pass them: this qbit's parser, the Authentik claim validator in the identity CD repository, and Forge's catalog tests.
 
 ## Full access
 
@@ -71,7 +88,7 @@ It grants **Full access (all current and future resources)**. A complete documen
 ```json
 {
   "PolicySpec": "qqq-iam",
-  "PolicyVersion": "1.0.0",
+  "PolicyVersion": "1.1.0",
   "Statement": [
     {"Effect":"Allow","Action":["*"],"Resource":["*"]}
   ]
@@ -105,16 +122,18 @@ A document grants **nothing**, and the parser logs a warning, when any of these 
 - `PolicySpec` is missing or is not the configured name
 - `PolicyVersion` is missing or is not the supported version
 - `Statement` is present but not an array, or a statement is not an object
-- a statement's `Effect` is not `Allow` (including `Deny`, which is not supported yet)
+- a statement's `Effect` is neither `Allow` nor `Deny`
+- a statement has a key other than `Effect`, `Action`, `Resource` and `Permission`, or mixes `Permission` with `Action`/`Resource`
+- a wildcard resource is not a valid prefix
 - `Action` or `Resource` is missing or not an array of strings
 - an action is neither a standard action, `*`, nor a feature registered for every listed resource
 - a resource does not match `[A-Za-z0-9_]+`, except `*` with exactly `Action: ["*"]`
 
-There is no partial credit: one bad statement voids the whole document. When the qbit reads policies from the group graph, each group's document is parsed on its own, so one bad group voids only that group. In the merged token claim, one bad statement voids the claim.
+There is no partial credit: one bad statement voids the whole document. A user's documents are evaluated together, and **one invalid document among a user's groups voids all of them: the user gets no permissions.** This is deliberate. With `Deny` in the format, dropping only the bad group could drop a `Deny` while other groups' `Allow` statements survive, which would silently escalate access. The same rule applies to the merged token claim: one bad statement voids the claim.
 
 ## Canonical form
 
-A document containing full access canonicalizes to exactly one full-access statement. A generated permission set produces full access only when it explicitly contains the internal full-access marker; enumerating all current permissions never creates future grants.
+Canonicalization never drops a `Deny`. A document containing full access canonicalizes to one full-access `Allow` statement followed by its `Deny` statements (and no other `Allow`); the redundant `Allow` grants are dropped, the `Deny` statements are kept. A generated permission set produces full access only when it explicitly contains the internal full-access marker; enumerating all current permissions never creates future grants.
 
 For other documents the qbit writes the existing canonical form:
 - one statement per action that is granted, in the order `hasAccess`, `read`, `insert`, `edit`, `delete`, then feature names sorted alphabetically (existing documents retain their byte-for-byte canonical form)
@@ -131,7 +150,7 @@ Before every save, the qbit checks the round trip: parsing the generated documen
 | Group attribute holding a group's document | `qqq.io/policy` | `policyAttribute` |
 | Token claim holding the merged document | `qqq_policy` | `policyClaim` |
 | Spec name | `qqq-iam` | `policySpec` |
-| Version | `1.0.0` | `policyVersion` |
+| Version | `1.1.0` | `policyVersion` |
 
 An app that already stores documents of this shape under its own spec name, attribute and claim sets those four values and keeps its data unchanged. The parser accepts the attribute or claim as a JSON string or as a JSON object.
 
