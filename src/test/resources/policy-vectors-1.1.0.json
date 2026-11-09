@@ -4,7 +4,10 @@
     "the qbit parser, the Authentik claim validator in greater-goods-authentik-cd, and the Forge catalog tests.",
     "'universe' is the complete set of permission names that exist. Permission base name = text before the last dot",
     "(authentik.users.manage.hasAccess has base authentik.users.manage; cdn.purge has no action and is a named permission).",
+    "'hostNames' are the universe entries that are host-declared service names (not table features): they are granted only through the Permission key, never as an Action.",
     "'documents' are the Statement arrays of every group the user is in (the merged claim). 'expect.permissions' is compared as a set.",
+    "Resource allows [A-Za-z0-9_]+ and utils_* prefixes (no hyphen); Permission names are dot-separated segments of [A-Za-z0-9_-] (a bare name has no dot).",
+    "Every Allow, exact names included, expands against the universe: a name that is not in it grants nothing at runtime.",
     "mode 'runtime' = what happens at sign-in; mode 'save' = extra checks the editor runs before writing (zero-match rules).",
     "A vector with valid=false means the WHOLE merged claim grants nothing."
   ],
@@ -17,8 +20,11 @@
     "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
     "billing_report.hasAccess",
     "authentik.users.manage.hasAccess",
-    "cdn.purge"
+    "cdn.purge",
+    "document-generation.print",
+    "ping"
   ],
+  "hostNames": ["authentik.users.manage.hasAccess", "cdn.purge", "document-generation.print", "ping"],
   "vectors": [
     {
       "name": "allow-exact-resource",
@@ -92,7 +98,7 @@
         "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
         "utilsboard.hasAccess",
         "authentik.users.manage.hasAccess",
-        "cdn.purge"
+        "cdn.purge", "document-generation.print", "ping"
       ]}
     },
     {
@@ -108,7 +114,7 @@
         "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
         "billing_report.hasAccess",
         "authentik.users.manage.hasAccess",
-        "cdn.purge"
+        "cdn.purge", "document-generation.print", "ping"
       ]}
     },
     {
@@ -131,7 +137,7 @@
         "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
         "utilsboard.hasAccess",
         "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
-        "billing_report.hasAccess"
+        "billing_report.hasAccess", "document-generation.print", "ping"
       ]}
     },
     {
@@ -145,6 +151,77 @@
       "mode": "runtime",
       "documents": [[{"Effect":"Deny","Action":["*"],"Resource":["billing_*"]}]],
       "expect": {"valid": true, "permissions": []}
+    },
+    {
+      "name": "permission-hyphenated-name-allow",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":["document-generation.print"]}]],
+      "expect": {"valid": true, "permissions": ["document-generation.print"]}
+    },
+    {
+      "name": "permission-bare-name-allow",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":["ping"]}]],
+      "expect": {"valid": true, "permissions": ["ping"]}
+    },
+    {
+      "name": "permission-hyphenated-deny-removes-it-from-full-access",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["*"]},
+        {"Effect":"Deny","Permission":["document-generation.print", "ping"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
+        "utilsboard.hasAccess",
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
+        "billing_report.hasAccess",
+        "authentik.users.manage.hasAccess",
+        "cdn.purge"
+      ]}
+    },
+    {
+      "name": "permission-not-in-universe-grants-nothing-at-runtime",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":["cdn.nuke"]}]],
+      "expect": {"valid": true, "permissions": []}
+    },
+    {
+      "name": "standard-action-the-resource-lacks-is-dropped",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["hasAccess","read"],"Resource":["billing_report"]}]],
+      "expect": {"valid": true, "permissions": ["billing_report.hasAccess"]}
+    },
+    {
+      "name": "host-name-is-not-a-feature",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["purge"],"Resource":["cdn"]}]],
+      "expect": {"valid": false, "error": "unknown action"}
+    },
+    {
+      "name": "permission-with-space-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":["bad name.x"]}]],
+      "expect": {"valid": false, "error": "permission"}
+    },
+    {
+      "name": "permission-with-empty-segment-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Deny","Permission":["cdn..purge"]}]],
+      "expect": {"valid": false, "error": "permission"}
+    },
+    {
+      "name": "permission-with-leading-dot-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":[".purge"]}]],
+      "expect": {"valid": false, "error": "permission"}
+    },
+    {
+      "name": "hyphen-is-not-allowed-in-a-resource",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["read"],"Resource":["document-generation"]}]],
+      "expect": {"valid": false, "error": "resource"}
     },
     {
       "name": "empty-statement-array-grants-nothing",
