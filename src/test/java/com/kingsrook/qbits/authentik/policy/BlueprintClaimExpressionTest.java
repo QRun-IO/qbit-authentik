@@ -235,18 +235,41 @@ class BlueprintClaimExpressionTest
 
 
    /*******************************************************************************
-    ** A python interpreter; the test FAILS without one (CI must have python) unless
-    ** BLUEPRINT_PYTHON_OPTIONAL=true opts out, in which case it is skipped.
+    ** A python interpreter, or the test is SKIPPED: the shared CI runner image has
+    ** no python3, and a missing interpreter is not a defect of the code under test.
+    ** Set BLUEPRINT_PYTHON_REQUIRED=true (a dev machine, a CI image with python)
+    ** to make its absence a failure. blueprintKeepsItsSafetyShape runs everywhere.
     *******************************************************************************/
    private static String pythonOrFail()
    {
       String python = python();
-      if(python == null && "true".equalsIgnoreCase(System.getenv("BLUEPRINT_PYTHON_OPTIONAL")))
+      if(python == null && !"true".equalsIgnoreCase(System.getenv("BLUEPRINT_PYTHON_REQUIRED")))
       {
-         Assumptions.assumeTrue(false, "no python interpreter (BLUEPRINT_PYTHON_OPTIONAL=true)");
+         Assumptions.assumeTrue(false, "no python interpreter (set BLUEPRINT_PYTHON_REQUIRED=true to require it)");
       }
-      assertThat(python).as("python3 is required to run the blueprint expression (set BLUEPRINT_PYTHON_OPTIONAL=true to skip)").isNotNull();
+      assertThat(python).as("BLUEPRINT_PYTHON_REQUIRED=true but no python3/python interpreter works").isNotNull();
       return (python);
+   }
+
+
+
+   /*******************************************************************************
+    ** Without python, the blueprint expression still has to keep the guards the
+    ** python run proves: strict duplicate keys, the exact-spec check behind the
+    ** opt-in, the three-key shape with a required Statement, version and list checks,
+    ** and the void claim it emits.
+    *******************************************************************************/
+   @Test
+   void blueprintKeepsItsSafetyShape() throws IOException
+   {
+      String yaml;
+      try(InputStream in = BlueprintClaimExpressionTest.class.getResourceAsStream("/blueprints/qqq-policy-claim.yaml"))
+      {
+         yaml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+      }
+      assertThat(yaml).contains("skip_other_specs = False", "object_pairs_hook=no_duplicate_keys", "raise ValueError(\"duplicate key\")",
+         "document.get(\"PolicySpec\") != spec", "\"Statement\" not in document", "(\"PolicySpec\", \"PolicyVersion\", \"Statement\")",
+         "document.get(\"PolicyVersion\") != version", "not isinstance(found, list)", "\"PolicyVersion\": \"invalid\"");
    }
 
 
