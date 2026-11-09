@@ -52,7 +52,7 @@ class PolicyParserTest
     *******************************************************************************/
    static JSONObject document(JSONObject... statements)
    {
-      return (new JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.0.0").put("Statement", new JSONArray(List.of(statements))));
+      return (new JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.1.0").put("Statement", new JSONArray(List.of(statements))));
    }
 
 
@@ -67,7 +67,7 @@ class PolicyParserTest
          statement("Allow", List.of("hasAccess"), List.of("contentApp", "publishPage")),
          statement("Allow", List.of("read", "edit"), List.of("cms_page")));
 
-      assertThat(PolicyParser.parse(doc, FORMAT)).containsExactlyInAnyOrder(
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(doc, FORMAT))).containsExactlyInAnyOrder(
          "contentApp.hasAccess", "publishPage.hasAccess", "cms_page.read", "cms_page.edit");
    }
 
@@ -79,7 +79,7 @@ class PolicyParserTest
    @Test
    void wildcardActionIsAllFive()
    {
-      assertThat(PolicyParser.parse(document(statement("Allow", List.of("*"), List.of("cms_page"))), FORMAT)).containsExactlyInAnyOrder(
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(statement("Allow", List.of("*"), List.of("cms_page"))), FORMAT))).containsExactlyInAnyOrder(
          "cms_page.hasAccess", "cms_page.read", "cms_page.insert", "cms_page.edit", "cms_page.delete");
    }
 
@@ -92,9 +92,9 @@ class PolicyParserTest
    void acceptsStringObjectAndMap()
    {
       JSONObject doc = document(statement("Allow", List.of("read"), List.of("a")));
-      assertThat(PolicyParser.parse(doc.toString(), FORMAT)).containsExactly("a.read");
-      assertThat(PolicyParser.parse(doc, FORMAT)).containsExactly("a.read");
-      assertThat(PolicyParser.parse(doc.toMap(), FORMAT)).containsExactly("a.read");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(doc.toString(), FORMAT))).containsExactly("a.read");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(doc, FORMAT))).containsExactly("a.read");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(doc.toMap(), FORMAT))).containsExactly("a.read");
    }
 
 
@@ -105,9 +105,11 @@ class PolicyParserTest
    @Test
    void emptyOrMissingStatementGrantsNothingWithoutError() throws Exception
    {
-      assertThat(PolicyParser.parseStrict(document(), FORMAT).permissions()).isEmpty();
-      assertThat(PolicyParser.parseStrict(new JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.0.0"), FORMAT).permissions()).isEmpty();
-      assertThat(PolicyParser.parseStrict(document(statement("Allow", List.of(), List.of("a"))), FORMAT).permissions()).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(document(), FORMAT).rules())).isEmpty();
+      assertThatThrownBy(() -> PolicyParser.parseStrict(new JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.1.0"), FORMAT)).hasMessageContaining("Statement is required");
+      assertThatThrownBy(() -> PolicyParser.parseStrict(new JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.1.0").put("Statments", new JSONArray()), FORMAT)).hasMessageContaining("top-level key");
+      assertThatThrownBy(() -> PolicyParser.parseStrict(new JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.1.0").put("statement", new JSONArray()), FORMAT)).hasMessageContaining("top-level key");
+      assertThatThrownBy(() -> PolicyParser.parseStrict(document(statement("Allow", List.of(), List.of("a"))), FORMAT)).hasMessageContaining("empty");
    }
 
 
@@ -122,29 +124,29 @@ class PolicyParserTest
       "   ",
       "not json",
       "[]",
-      "{\"PolicyVersion\":\"1.0.0\",\"Statement\":[]}",
-      "{\"PolicySpec\":\"other-spec\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[]}",
+      "{\"PolicyVersion\":\"1.1.0\",\"Statement\":[]}",
+      "{\"PolicySpec\":\"other-spec\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[]}",
       "{\"PolicySpec\":\"qqq-iam\",\"Statement\":[]}",
       "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"2.0.0\",\"Statement\":[]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":{}}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[\"x\"]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"a\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"allow\",\"Action\":[\"read\"],\"Resource\":[\"a\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Action\":[\"read\"],\"Resource\":[\"a\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"read\",\"Resource\":[\"a\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":\"a\"}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"write\"],\"Resource\":[\"a\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"Read\"],\"Resource\":[\"a\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[1],\"Resource\":[\"a\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"*\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"authentik.users\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"\"]}]}",
-      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms_*\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":{}}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[\"x\"]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Maybe\",\"Action\":[\"read\"],\"Resource\":[\"a\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"allow\",\"Action\":[\"read\"],\"Resource\":[\"a\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Action\":[\"read\"],\"Resource\":[\"a\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"read\",\"Resource\":[\"a\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":\"a\"}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"write\"],\"Resource\":[\"a\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"Read\"],\"Resource\":[\"a\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[1],\"Resource\":[\"a\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"*\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"authentik.users\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"\"]}]}",
+      "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms*\"]}]}",
    })
    void malformedDocumentsFailClosed(String text)
    {
-      assertThat(PolicyParser.parse(text, FORMAT)).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(text, FORMAT))).isEmpty();
       assertThatThrownBy(() -> PolicyParser.parseStrict(text, FORMAT)).isInstanceOf(PolicyParseException.class);
    }
 
@@ -158,8 +160,8 @@ class PolicyParserTest
    {
       JSONObject doc = document(
          statement("Allow", List.of("read"), List.of("good")),
-         statement("Deny", List.of("read"), List.of("other")));
-      assertThat(PolicyParser.parse(doc, FORMAT)).isEmpty();
+         statement("Maybe", List.of("read"), List.of("other")));
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(doc, FORMAT))).isEmpty();
    }
 
 
@@ -170,10 +172,10 @@ class PolicyParserTest
    @Test
    void nullAndOtherTypesGrantNothing()
    {
-      assertThat(PolicyParser.parse(null, FORMAT)).isEmpty();
-      assertThat(PolicyParser.parse(JSONObject.NULL, FORMAT)).isEmpty();
-      assertThat(PolicyParser.parse(42, FORMAT)).isEmpty();
-      assertThat(PolicyParser.parse(new JSONArray(), FORMAT)).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(null, FORMAT))).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(JSONObject.NULL, FORMAT))).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(42, FORMAT))).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(new JSONArray(), FORMAT))).isEmpty();
    }
 
 
@@ -188,9 +190,9 @@ class PolicyParserTest
       JSONObject   doc    = new JSONObject().put("PolicySpec", "acme-iam").put("PolicyVersion", "2.1.0")
          .put("Statement", new JSONArray().put(statement("Allow", List.of("read"), List.of("order"))));
 
-      assertThat(PolicyParser.parse(doc, custom)).containsExactly("order.read");
-      assertThat(PolicyParser.parse(doc, FORMAT)).as("the default spec rejects another spec").isEmpty();
-      assertThat(PolicyParser.parse(doc, null)).as("null format means the default").isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(doc, custom))).containsExactly("order.read");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(doc, FORMAT))).as("the default spec rejects another spec").isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(doc, null))).as("null format means the default").isEmpty();
    }
 
 
@@ -203,7 +205,7 @@ class PolicyParserTest
    {
       assertThatThrownBy(() -> PolicyParser.parseStrict(Map.of("PolicySpec", "x"), FORMAT)).hasMessageContaining("PolicySpec must be \"qqq-iam\"");
       assertThatThrownBy(() -> PolicyParser.parseStrict(document(statement("Allow", List.of("write"), List.of("a"))), FORMAT)).hasMessageContaining("unknown action \"write\"");
-      assertThatThrownBy(() -> PolicyParser.parseStrict(document(statement("Deny", List.of("read"), List.of("a"))), FORMAT)).hasMessageContaining("Deny is not supported");
+      assertThatThrownBy(() -> PolicyParser.parseStrict(document(statement("Maybe", List.of("read"), List.of("a"))), FORMAT)).hasMessageContaining("Effect must be");
    }
 
 
@@ -215,9 +217,9 @@ class PolicyParserTest
    void formatProblems()
    {
       assertThat(PolicyFormat.DEFAULT.problem()).isNull();
-      assertThat(new PolicyFormat("bad spec", "1.0.0", "a", "c").problem()).contains("policySpec");
+      assertThat(new PolicyFormat("bad spec", "1.1.0", "a", "c").problem()).contains("policySpec");
       assertThat(new PolicyFormat("s", "1.0", "a", "c").problem()).contains("policyVersion");
-      assertThat(new PolicyFormat("s", "1.0.0", " ", "c").problem()).contains("policyAttribute");
-      assertThat(new PolicyFormat("s", "1.0.0", "a", "bad claim").problem()).contains("policyClaim");
+      assertThat(new PolicyFormat("s", "1.1.0", " ", "c").problem()).contains("policyAttribute");
+      assertThat(new PolicyFormat("s", "1.1.0", "a", "bad claim").problem()).contains("policyClaim");
    }
 }

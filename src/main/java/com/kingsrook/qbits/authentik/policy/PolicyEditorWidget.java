@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 import com.kingsrook.qbits.authentik.AuthentikQBitConfig;
 import com.kingsrook.qbits.authentik.AuthentikRuntime;
@@ -127,9 +128,18 @@ public final class PolicyEditorWidget
             // canonical form of what is stored (unknown resources survive) //
             /////////////////////////////////////////////////////////////////
             data.withDocument(PolicyGenerator.toPretty(PolicyGenerator.canonical(stored, format, runtime.getPolicyCatalog())));
-            data.withFullAccess(PolicyParser.parseStrict(stored, format, runtime.getPolicyCatalog()).permissions().contains(PolicyPermissions.FULL_ACCESS));
-            data.withUnknownPermissions(new ArrayList<>(runtime.getPolicyCatalog().unknownPermissions(
-               PolicyParser.parseStrict(stored, format, runtime.getPolicyCatalog()).permissions())));
+            PolicyParser.Parsed parsed = PolicyParser.parseStrict(stored, format, runtime.getPolicyCatalog());
+            data.withFullAccess(parsed.rules().hasFullAccess());
+            data.withDenied(parsed.rules().denyLabels());
+            Set<String> exact = new TreeSet<>();
+            for(PolicyTerm term : parsed.rules().allowTerms())
+            {
+               if(term instanceof PolicyTerm.Exact e && !parsed.named().contains(e.name()))
+               {
+                  exact.add(e.name());
+               }
+            }
+            data.withUnknownPermissions(new ArrayList<>(runtime.getPolicyCatalog().unknownPermissions(exact)));
          }
          catch(PolicyParseException e)
          {
@@ -247,6 +257,28 @@ public final class PolicyEditorWidget
       private Boolean                   membersTruncated = false;
       private Boolean                   mapperEnabled;
       private Boolean                   fullAccess = false;
+      private List<String>              denied = List.of();
+
+
+
+      /*******************************************************************************
+       ** Operator-facing labels of the Deny terms of the stored document.
+       *******************************************************************************/
+      public List<String> getDenied()
+      {
+         return (denied);
+      }
+
+
+
+      /*******************************************************************************
+       ** Fluent setter for denied.
+       *******************************************************************************/
+      public Data withDenied(List<String> denied)
+      {
+         this.denied = denied;
+         return (this);
+      }
 
 
 

@@ -28,24 +28,56 @@ entries:
         import json
 
         spec = "qqq-iam"
-        version = "1.0.0"
+        version = "1.1.0"
         attribute = "qqq.io/policy"
 
+        # Set to True ONLY when other applications store their own documents under
+        # the SAME attribute. Off by default: a document found under the attribute
+        # whose PolicySpec is not exactly the configured one (missing, mistyped,
+        # another case, a trailing space) is treated as ours and bad, because
+        # skipping it could silently drop a Deny.
+        skip_other_specs = False
+
+        # One invalid document voids the WHOLE claim (the qbit rejects it and the
+        # user gets nothing): with Deny in the format, skipping a bad group could
+        # drop a Deny while other groups' Allow statements survive.
+        def no_duplicate_keys(pairs):
+            seen = {}
+            for key, value in pairs:
+                if key in seen:
+                    raise ValueError("duplicate key")
+                seen[key] = value
+            return seen
+
         statements = []
+        bad = False
         for group in request.user.all_groups():
             raw = (group.attributes or {}).get(attribute)
             if raw is None or raw == "":
                 continue
             try:
-                document = json.loads(raw) if isinstance(raw, str) else raw
+                document = json.loads(raw, object_pairs_hook=no_duplicate_keys) if isinstance(raw, str) else raw
             except (ValueError, TypeError):
-                continue
+                bad = True
+                break
             if not isinstance(document, dict):
-                continue
-            if document.get("PolicySpec") != spec or document.get("PolicyVersion") != version:
-                continue
+                bad = True
+                break
+            if document.get("PolicySpec") != spec:
+                if skip_other_specs and isinstance(document.get("PolicySpec"), str):
+                    continue
+                bad = True
+                break
+            # the same shape the qbit parser requires: only these three keys, Statement present
+            if "Statement" not in document or [key for key in document if key not in ("PolicySpec", "PolicyVersion", "Statement")]:
+                bad = True
+                break
             found = document.get("Statement")
-            if isinstance(found, list):
-                statements.extend(found)
+            if document.get("PolicyVersion") != version or not isinstance(found, list):
+                bad = True
+                break
+            statements.extend(found)
 
+        if bad:
+            return {"qqq_policy": json.dumps({"PolicySpec": spec, "PolicyVersion": "invalid", "Statement": []})}
         return {"qqq_policy": json.dumps({"PolicySpec": spec, "PolicyVersion": version, "Statement": statements})}

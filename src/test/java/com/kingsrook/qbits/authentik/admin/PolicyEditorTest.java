@@ -33,6 +33,7 @@ import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qbits.authentik.policy.PolicyGenerator;
 import com.kingsrook.qbits.authentik.policy.PolicyParser;
 import com.kingsrook.qbits.authentik.policy.PolicyPermissions;
+import com.kingsrook.qbits.authentik.policy.PolicyTestSupport;
 import com.kingsrook.qbits.authentik.permissions.AccessComparison;
 import com.kingsrook.qbits.authentik.permissions.AuthentikGroupPermissionMapper;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
@@ -69,8 +70,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *******************************************************************************/
 class PolicyEditorTest
 {
-   private static final String FULL_ACCESS = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"*\"],\"Resource\":[\"*\"]}]}";
-   private static final String PAGE_READ_EDIT = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"cms_page\"]}]}";
+   private static final String FULL_ACCESS = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"*\"],\"Resource\":[\"*\"]}]}";
+   private static final String PAGE_READ_EDIT = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"cms_page\"]}]}";
 
    private AdminTestSupport t;
 
@@ -94,7 +95,7 @@ class PolicyEditorTest
       assertThat(save(group, FULL_ACCESS).message()).contains("do not hold yourself", "cms_page.delete");
       t.config.withHostPermissionSource((email, groups) -> all);
       AdminPlan plan = t.admin().plan(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk(group), "because")
-         .with(AuthentikAdmin.POLICY_DOCUMENT, FULL_ACCESS));
+         .with(AuthentikAdmin.POLICY_DOCUMENT, FULL_ACCESS).with("expectedFingerprint", fingerprintOf(group)));
       assertThat(plan.isRunnable()).as(plan.getMessage()).isTrue();
       assertThat(plan.getAfter()).isEqualTo(PolicyPermissions.FULL_ACCESS_LABEL);
       assertThat(save(group, FULL_ACCESS).ok()).isTrue();
@@ -109,6 +110,61 @@ class PolicyEditorTest
       assertThat(save(group, FULL_ACCESS).message()).contains("do not hold yourself");
       assertThat(save(group, PAGE_READ_EDIT).ok()).isTrue();
       assertThat(PolicyEditorWidget.load(t.config, t.authentik.pk(group)).getFullAccess()).isFalse();
+   }
+
+
+
+   /*******************************************************************************
+    ** Adding a Deny needs no grants; removing it is a grant (the operator must hold
+    ** what it withheld); a Deny that matches nothing is refused at save; removing
+    ** a person from the group that carries it is the same grant.
+    *******************************************************************************/
+   @Test
+   void denyIsFreeToAddAndRemovingItIsAGrant() throws Exception
+   {
+      String group = "kof-website-analysts";
+      String deny  = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"cms_page\"]}]}";
+      String none  = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[]}";
+      t.config.withHostPermissionSource((email, groups) -> Set.of());
+
+      AuthentikAdmin.AdminResult added = save(group, deny);
+      assertThat(added.ok()).as(added.message()).isTrue();
+      assertThat(PolicyEditorWidget.load(t.config, t.authentik.pk(group)).getDenied()).containsExactly("cms_page: all actions");
+      assertThat(t.authentik.groupByName(group).getJSONObject("attributes").getString("qqq.io/policy")).contains("\"Effect\":\"Deny\"");
+
+      assertThat(save(group, none).message()).as("removing a Deny is a grant").contains("do not hold yourself", "cms_page.delete");
+      assertThat(t.authentik.groupByName(group).getJSONObject("attributes").getString("qqq.io/policy")).contains("\"Effect\":\"Deny\"");
+
+      Set<String> all = PolicyPermissions.allPermissions(t.qInstance, t.admin().getUtil().getRuntime().getPermissionCatalog());
+      t.config.withHostPermissionSource((email, groups) -> all);
+      assertThat(save(group, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"zzz_*\"]}]}")
+         .message()).contains("matches nothing");
+      assertThat(save(group, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"cms_pgae\"]}]}")
+         .message()).contains("matches nothing");
+      assertThat(save(group, none).ok()).isTrue();
+   }
+
+
+
+   /*******************************************************************************
+    ** Taking a person out of the group that carries a Deny releases what it
+    ** withheld, so it needs the same grants.
+    *******************************************************************************/
+   @Test
+   void removingAMemberFromADenyGroupIsAGrant() throws Exception
+   {
+      String group = "kof-website-analysts";
+      String deny  = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"cms_page\"]}]}";
+      t.authentik.user(8, "member8", "member8@example.test", "internal", true, group);
+      t.config.withHostPermissionSource((email, groups) -> Set.of());
+      assertThat(save(group, deny).ok()).isTrue();
+      AuthentikAdmin.AdminResult refused = t.admin().execute(AdminRequest.of(AdminAction.REMOVE_MEMBER, t.authentik.pk(group) + ":8", "because"));
+      assertThat(refused.message()).contains("withholds permissions you do not hold yourself", "cms_page.delete");
+      assertThat(t.authentik.groupNamesOf(8)).contains(group);
+
+      Set<String> all = PolicyPermissions.allPermissions(t.qInstance, t.admin().getUtil().getRuntime().getPermissionCatalog());
+      t.config.withHostPermissionSource((email, groups) -> all);
+      assertThat(t.admin().execute(AdminRequest.of(AdminAction.REMOVE_MEMBER, t.authentik.pk(group) + ":8", "because")).ok()).isTrue();
    }
 
 
@@ -174,12 +230,24 @@ class PolicyEditorTest
 
 
 
+      /*******************************************************************************
+    ** The fingerprint of a group as it is now (Save Policy requires it).
+    *******************************************************************************/
+   private String fingerprintOf(String group)
+   {
+      return (com.kingsrook.qbits.authentik.admin.AuthentikSafety.groupFingerprint(t.authentik.groupByName(group)));
+   }
+
+
+
+
    /*******************************************************************************
     **
     *******************************************************************************/
    private AuthentikAdmin.AdminResult save(String group, String document) throws QException
    {
-      return (t.admin().execute(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk(group), "because").with(AuthentikAdmin.POLICY_DOCUMENT, document)));
+      return (t.admin().execute(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk(group), "because").with(AuthentikAdmin.POLICY_DOCUMENT, document)
+         .with("expectedFingerprint", com.kingsrook.qbits.authentik.admin.AuthentikSafety.groupFingerprint(t.authentik.groupByName(group)))));
    }
 
 
@@ -220,7 +288,7 @@ class PolicyEditorTest
          assertThat(widget.getDocumentProblem()).isNull();
          assertThat(widget.getChangedInAuthentik()).isFalse();
          assertThat(save("kof-website-publishers", document).noChange()).isTrue();
-         assertThat(t.admin().getUtil().groupGraph().byName("kof-website-publishers").policyPermissions()).containsExactly("cms_page.analyze");
+         assertThat(PolicyTestSupport.names(t.admin().getUtil().groupGraph().byName("kof-website-publishers").policy())).containsExactly("cms_page.analyze");
          assertThat(AccessComparison.run(t.config, t.admin().getUtil(), t.admin().getUtil().getRuntime().getPermissionCatalog()))
             .anyMatch(row -> row.username().equals("operator") && row.after().contains("cms_page.analyze"));
 
@@ -250,7 +318,7 @@ class PolicyEditorTest
       JSONObject attributes = t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes");
       assertThat(attributes.getString("note")).isEqualTo("set in the Authentik UI");
       assertThat(attributes.getString("qqq.io/policy")).isEqualTo(PolicyGenerator.toCompact(PolicyGenerator.canonical(PAGE_READ_EDIT, PolicyFormat.DEFAULT)));
-      assertThat(PolicyParser.parse(attributes.get("qqq.io/policy"), PolicyFormat.DEFAULT)).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(attributes.get("qqq.io/policy"), PolicyFormat.DEFAULT))).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
 
       List<QRecord> rows = policyRows();
       assertThat(rows).hasSize(1);
@@ -263,7 +331,7 @@ class PolicyEditorTest
       // the effective permissions of the group now include them //
       //////////////////////////////////////////////////////////////
       t.admin().getUtil().getRuntime().invalidateCache();
-      assertThat(t.admin().getUtil().groupGraph().byName("kof-website-analysts").policyPermissions()).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
+      assertThat(PolicyTestSupport.names(t.admin().getUtil().groupGraph().byName("kof-website-analysts").policy())).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
 
       ///////////////////////////////////////////////////////////////////
       // saving it again is no change; removing it drops the attribute //
@@ -285,9 +353,9 @@ class PolicyEditorTest
    @Test
    void refusals() throws Exception
    {
-      assertThat(save("kof-website-analysts", "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}]}").message())
-         .contains("not valid").contains("Deny");
-      assertThat(save("kof-website-analysts", "{\"PolicySpec\":\"other\",\"PolicyVersion\":\"1.0.0\"}").message()).contains("PolicySpec");
+      assertThat(save("kof-website-analysts", "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Maybe\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}]}").message())
+         .contains("not valid").contains("Effect");
+      assertThat(save("kof-website-analysts", "{\"PolicySpec\":\"other\",\"PolicyVersion\":\"1.1.0\"}").message()).contains("PolicySpec");
       assertThat(save("kof-website-analysts", PAGE_READ_EDIT.replace("cms_page", "no_such_table")).message()).contains("not permissions of this app").contains("no_such_table.read");
       assertThat(save("kof-website-analysts", PAGE_READ_EDIT.replace("\"edit\"", "\"delete\"")).message()).contains("do not hold yourself").contains("cms_page.delete");
       assertThat(save("authentik Admins", PAGE_READ_EDIT).message()).contains("Superuser groups");
@@ -309,15 +377,16 @@ class PolicyEditorTest
    @Test
    void keptUnknownsAndInvalidStoredDocuments() throws Exception
    {
-      String withGone = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"gone_table\"]}]}";
+      String withGone = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"gone_table\"]}]}";
       t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").put("qqq.io/policy", withGone);
       AdminPlan plan = t.admin().plan(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk("kof-website-analysts"), "because")
-         .with(AuthentikAdmin.POLICY_DOCUMENT, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"gone_table\",\"cms_page\"]}]}"));
+         .with(AuthentikAdmin.POLICY_DOCUMENT, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"gone_table\",\"cms_page\"]}]}").with("expectedFingerprint", fingerprintOf("kof-website-analysts")));
       assertThat(plan.isRunnable()).as(plan.getMessage()).isTrue();
       assertThat(plan.getNotes()).anyMatch(n -> n.startsWith("Adds: cms_page.read")).anyMatch(n -> n.contains("Kept although") && n.contains("gone_table.read"));
 
       t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").put("qqq.io/policy", "garbage");
-      AdminPlan replace = t.admin().plan(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk("kof-website-analysts"), "because").with(AuthentikAdmin.POLICY_DOCUMENT, ""));
+      t.config.withHostPermissionSource((email, groups) -> PolicyPermissions.allPermissions(t.qInstance, Set.of()));
+      AdminPlan replace = t.admin().plan(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk("kof-website-analysts"), "because").with(AuthentikAdmin.POLICY_DOCUMENT, "").with("expectedFingerprint", fingerprintOf("kof-website-analysts")));
       assertThat(replace.isRunnable()).isTrue();
       assertThat(replace.getNotes()).anyMatch(n -> n.contains("was not valid"));
    }
@@ -394,7 +463,7 @@ class PolicyEditorTest
       input.setStartAfterStep("review");
       output = new RunProcessAction().execute(input);
       assertThat(output.getException()).isEmpty();
-      assertThat(PolicyParser.parse(t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").get("qqq.io/policy"), PolicyFormat.DEFAULT))
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").get("qqq.io/policy"), PolicyFormat.DEFAULT)))
          .containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
 
       ////////////////////////////////////////////////////////
@@ -608,4 +677,515 @@ class PolicyEditorTest
       assertThat(json.getBoolean("membersTruncated")).isFalse();
       assertThat(json.getJSONArray("members").getJSONObject(0).keySet()).containsExactlyInAnyOrder("username", "label", "viaGroups", "basePermissions");
    }
+
+
+   ////////////////////////////////////////////////////////////////////////////
+   // review round 2: edges of the Deny rules                                //
+   ////////////////////////////////////////////////////////////////////////////
+   private static final String DENY_PAGE_ALL    = "{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"cms_page\"]}";
+   private static final String DENY_PAGE_DELETE = "{\"Effect\":\"Deny\",\"Action\":[\"delete\"],\"Resource\":[\"cms_page\"]}";
+   private static final String DENY_USERS       = "{\"Effect\":\"Deny\",\"Permission\":[\"authentik.users.manage.hasAccess\"]}";
+   private static final String BAD_STATEMENT    = "{\"Effect\":\"Maybe\"}";
+   private static final String NO_STATEMENTS    = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[]}";
+
+
+
+   /*******************************************************************************
+    ** A policy document from statements.
+    *******************************************************************************/
+   private static String policyOf(String... statements)
+   {
+      return ("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[" + String.join(",", statements) + "]}");
+   }
+
+
+
+   /*******************************************************************************
+    ** Put a policy straight onto a group (as if edited in the Authentik UI).
+    *******************************************************************************/
+   private void setPolicy(String group, String document) throws QException
+   {
+      t.authentik.groupByName(group).getJSONObject("attributes").put("qqq.io/policy", document);
+      t.admin().getUtil().getRuntime().invalidateCache();
+   }
+
+
+
+   /*******************************************************************************
+    ** The operator is denied cms_page.delete by their own group but holds it
+    ** through the host source: the Deny on analysts cannot be released by them.
+    *******************************************************************************/
+   @Test
+   void operatorDeniedByPolicyCannotReleaseDenyThroughHostSource() throws Exception
+   {
+      setPolicy("kof-website-analysts", policyOf(DENY_PAGE_ALL));
+      setPolicy("kof-website-publishers", policyOf(DENY_PAGE_DELETE));
+      Set<String> all = PolicyPermissions.allPermissions(t.qInstance, t.admin().getUtil().getRuntime().getPermissionCatalog());
+      t.config.withHostPermissionSource((email, groups) -> all);
+      assertThat(save("kof-website-analysts", NO_STATEMENTS).message()).contains("do not hold yourself", "cms_page.delete");
+   }
+
+
+
+   /*******************************************************************************
+    ** Same through a static group fallback.
+    *******************************************************************************/
+   @Test
+   void operatorDeniedByPolicyCannotReleaseDenyThroughStaticFallback() throws Exception
+   {
+      setPolicy("kof-website-analysts", policyOf(DENY_PAGE_ALL));
+      setPolicy("kof-website-publishers", policyOf(DENY_PAGE_DELETE));
+      t.config.withStaticGroupPermissions(Map.of("identity-admins", List.of("cms_page.delete")));
+      assertThat(save("kof-website-analysts", NO_STATEMENTS).message()).contains("do not hold yourself", "cms_page.delete");
+   }
+
+
+
+   /*******************************************************************************
+    ** A bootstrap (break-glass) operator is exempt from a Deny on authentik.* names:
+    ** they still hold them, so they can repair or release such a Deny.
+    *******************************************************************************/
+   @Test
+   void bootstrapOperatorIsExemptFromDenyOnIdentityNames() throws Exception
+   {
+      setPolicy("kof-website-analysts", policyOf(DENY_USERS));
+      setPolicy("kof-website-publishers", policyOf(DENY_USERS));
+      t.config.withBootstrapOperatorSubjects("1");
+      assertThat(save("kof-website-analysts", NO_STATEMENTS).ok()).as("break-glass: bootstrap names are never denied, so the operator can release this Deny").isTrue();
+   }
+
+
+
+   /*******************************************************************************
+    ** A custom policy attribute is reserved like qqq.io/*: neither editable nor
+    ** deletable through Edit Group or Edit User other attributes.
+    *******************************************************************************/
+   @Test
+   void customPolicyAttributeIsReserved() throws Exception
+   {
+      t.config.withPolicyAttribute("myapp/policy");
+      String document = policyOf(DENY_PAGE_ALL);
+      String group    = "kof-website-analysts";
+      t.authentik.groupByName(group).getJSONObject("attributes").put("myapp/policy", document);
+      t.authentik.users.get(3).getJSONObject("attributes").put("myapp/policy", document);
+      t.admin().getUtil().getRuntime().invalidateCache();
+
+      String pk = t.authentik.pk(group);
+      assertThat(t.admin().execute(AdminRequest.of(AdminAction.EDIT_GROUP, pk, "x").with("otherAttributes", "{\"myapp/policy\": \"x\"}")).message()).contains("reserved");
+      AuthentikAdmin.AdminResult omitted = t.admin().execute(AdminRequest.of(AdminAction.EDIT_GROUP, pk, "x").with("otherAttributes", "{\"owner\": \"x\"}"));
+      assertThat(omitted.ok()).as(omitted.message()).isTrue();
+      assertThat(t.authentik.groupByName(group).getJSONObject("attributes").getString("myapp/policy")).isEqualTo(document);
+
+      assertThat(t.admin().execute(AdminRequest.of(AdminAction.EDIT_USER, "3", "x").with("otherAttributes", "{\"myapp/policy\": \"x\"}")).message()).contains("reserved");
+      AuthentikAdmin.AdminResult userOmitted = t.admin().execute(AdminRequest.of(AdminAction.EDIT_USER, "3", "x").with("otherAttributes", "{\"team\": \"x\"}"));
+      assertThat(userOmitted.ok()).as(userOmitted.message()).isTrue();
+      assertThat(t.authentik.users.get(3).getJSONObject("attributes").getString("myapp/policy")).isEqualTo(document);
+   }
+
+
+
+   /*******************************************************************************
+    ** An invalid stored policy voids its members; taking a member out of it, or a
+    ** child out from under it, un-voids them, which is a grant of everything.
+    *******************************************************************************/
+   @Test
+   void removingAMemberFromAVoidGroupIsAGrant() throws Exception
+   {
+      String group = "kof-website-analysts";
+      setPolicy(group, policyOf(DENY_PAGE_ALL, BAD_STATEMENT));
+      t.authentik.user(8, "member8", "member8@example.test", "internal", true, group);
+      t.admin().getUtil().getRuntime().invalidateCache();
+      AuthentikAdmin.AdminResult refused = t.admin().execute(AdminRequest.of(AdminAction.REMOVE_MEMBER, t.authentik.pk(group) + ":8", "because"));
+      assertThat(refused.message()).contains("withholds permissions you do not hold yourself");
+      assertThat(t.authentik.groupNamesOf(8)).contains(group);
+   }
+
+
+
+   /*******************************************************************************
+    ** Removing a parent link to a void group is the same grant.
+    *******************************************************************************/
+   @Test
+   void removingAParentLinkToAVoidGroupIsAGrant() throws Exception
+   {
+      setPolicy("kof-website-analysts", policyOf(DENY_PAGE_ALL, BAD_STATEMENT));
+      t.authentik.group("kof-child", false, List.of(), List.of(), "kof-website-analysts");
+      t.admin().getUtil().getRuntime().invalidateCache();
+      AuthentikAdmin.AdminResult refused = t.admin().execute(AdminRequest.of(AdminAction.EDIT_GROUP, t.authentik.pk("kof-child"), "x").with("parents", "none"));
+      assertThat(refused.message()).contains("withholds permissions you do not hold yourself");
+   }
+
+
+
+   /*******************************************************************************
+    ** Saving a valid document over an invalid stored one un-voids the group's
+    ** members, so the operator must hold what that releases.
+    *******************************************************************************/
+   @Test
+   void savingOverAnInvalidStoredPolicyIsAGrant() throws Exception
+   {
+      setPolicy("kof-website-analysts", policyOf(DENY_PAGE_ALL, BAD_STATEMENT));
+      String message = save("kof-website-analysts", PAGE_READ_EDIT).message();
+      assertThat(message).contains("do not hold yourself");
+      assertThat(message).as("only the release of the void group can produce this name").contains("cms_page.delete");
+      assertThat(message).as("the operator holds what the document adds").doesNotContain("cms_page.read");
+   }
+
+
+
+   /*******************************************************************************
+    ** Generate Policy never silently drops the Deny of a document that is not valid.
+    *******************************************************************************/
+   @Test
+   void generatePolicyRefusesAVoidStoredPolicy() throws Exception
+   {
+      setPolicy("kof-website-analysts", policyOf(DENY_PAGE_ALL, BAD_STATEMENT));
+      t.config.withHostPermissionSource((email, groups) -> Set.of("cms_page.read"));
+      AuthentikAdmin.AdminResult result = t.admin().execute(t.admin().withGeneratedPolicy(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk("kof-website-analysts"), "seed")));
+      assertThat(result.message()).contains("stored policy is not valid");
+   }
+
+
+
+   /*******************************************************************************
+    ** Save Policy always carries the fingerprint of what the operator reviewed.
+    *******************************************************************************/
+   @Test
+   void savePolicyRequiresTheExpectedFingerprint() throws Exception
+   {
+      AuthentikAdmin.AdminResult result = t.admin().execute(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk("kof-website-analysts"), "because")
+         .with(AuthentikAdmin.POLICY_DOCUMENT, policyOf(DENY_PAGE_ALL)));
+      assertThat(result.message()).contains("expectedFingerprint");
+   }
+
+
+
+   /*******************************************************************************
+    ** A user's group that is missing from the cached graph voids the policy grants
+    ** (its Deny cannot be seen), instead of being skipped.
+    *******************************************************************************/
+   @Test
+   void groupMissingFromTheGraphVoidsPolicyGrants() throws Exception
+   {
+      t.authentik.user(10, "ghost-member", "ghost@example.test", "internal", true, "identity-admins");
+      t.admin().getUtil().getRuntime().invalidateCache();
+      AuthentikGroupPermissionMapper mapper = new AuthentikGroupPermissionMapper();
+      assertThat(mapper.resolve(t.qInstance, List.of("identity-admins"), "10", "ghost@example.test", true)).contains("cms_page.read");
+      assertThat(mapper.resolve(t.qInstance, List.of("identity-admins", "ghost-group"), "10", "ghost@example.test", true)).doesNotContain("cms_page.read");
+   }
+
+
+
+
+   /*******************************************************************************
+    ** A sign-in session for the given groups with the policy claim.
+    *******************************************************************************/
+   private QSession signIn(String claimPolicy, Set<String> existing, String sub, String... groups) throws Exception
+   {
+      t.config.withMapperEnabled(true).withMapperOverride(true);
+      JSONObject claims = new JSONObject().put("groups", List.of(groups)).put("sub", sub).put("qqq_policy", claimPolicy == null ? JSONObject.NULL : new JSONObject(claimPolicy));
+      if(claimPolicy == null)
+      {
+         claims.remove("qqq_policy");
+      }
+      QSession session = new QSession();
+      if(existing != null)
+      {
+         session.setPermissions(existing);
+      }
+      new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, session, Map.of("jwtPayloadJsonObject", claims));
+      return (session);
+   }
+
+
+
+   /*******************************************************************************
+    ** A Deny in the group graph beats an Allow in the claim.
+    *******************************************************************************/
+   @Test
+   void graphDenyBeatsClaimAllow() throws Exception
+   {
+      setPolicy("kof-website-analysts", policyOf(DENY_PAGE_ALL));
+      String claim = policyOf("{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}");
+      assertThat(signIn(claim, null, "100", "kof-website-analysts").getPermissions()).doesNotContain("cms_page.read");
+   }
+
+
+
+   /*******************************************************************************
+    ** A Deny in the claim beats a qqq.io/permissions grant read from the graph, and
+    ** the session's own earlier permissions.
+    *******************************************************************************/
+   @Test
+   void claimDenyBeatsAttributeGrantAndExistingPermissions() throws Exception
+   {
+      t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").put("qqq.io/permissions", new org.json.JSONArray(List.of("cms_page.read", "cms_page.edit")));
+      t.admin().getUtil().getRuntime().invalidateCache();
+      QSession open = signIn(null, null, "100", "kof-website-analysts");
+      assertThat(open.getPermissions()).contains("cms_page.read", "cms_page.edit");
+      QSession denied = signIn(policyOf("{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}"), Set.of("cms_page.read", "other.keep"), "100", "kof-website-analysts");
+      assertThat(denied.getPermissions()).doesNotContain("cms_page.read").contains("cms_page.edit", "other.keep");
+   }
+
+
+
+   /*******************************************************************************
+    ** An invalid claim voids the graph's grants and the session's earlier ones.
+    *******************************************************************************/
+   @Test
+   void voidClaimVoidsGraphGrantsAndExistingPermissions() throws Exception
+   {
+      t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").put("qqq.io/permissions", new org.json.JSONArray(List.of("cms_page.read")));
+      t.admin().getUtil().getRuntime().invalidateCache();
+      QSession voided = signIn(policyOf(BAD_STATEMENT), Set.of("other.keep"), "100", "kof-website-analysts");
+      assertThat(voided.getPermissions()).doesNotContain("cms_page.read", "other.keep");
+   }
+
+
+
+   /*******************************************************************************
+    ** A Deny subtracts static group fallbacks too; only the bootstrap identity
+    ** permissions (break-glass) are exempt (documented in POLICY-FORMAT.md).
+    *******************************************************************************/
+   @Test
+   void staticFallbackIsSubtractedBootstrapIsNot() throws Exception
+   {
+      t.authentik.user(10, "boot", "boot@example.test", "internal", true, "identity-admins");
+      t.config.withStaticGroupPermissions(Map.of("kof-website-analysts", List.of("cms_page.read")));
+      t.config.withBootstrapOperatorSubjects("10");
+      String deny = policyOf("{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}", DENY_USERS);
+      QSession session = signIn(deny, null, "10", "kof-website-analysts", "identity-admins");
+      assertThat(session.getPermissions()).as("a static group fallback is a grant like any other").doesNotContain("cms_page.read");
+      assertThat(session.getPermissions()).as("only bootstrap (break-glass) is exempt").contains("authentik.users.manage.hasAccess");
+   }
+
+
+
+   /*******************************************************************************
+    ** While the cut-over guard blocks, sign-in gets today's access from the host,
+    ** minus every valid Deny (a Deny cannot defeat the guard's purpose).
+    *******************************************************************************/
+   @Test
+   void guardBlockedBranchStillAppliesAValidDeny() throws Exception
+   {
+      t.config.withCutoverGuardGroups(List.of("kof-website-analysts"));
+      t.config.withHostPermissionSource((email, groups) -> Set.of("cms_page.read"));
+      t.config.withMapperEnabled(true).withMapperOverride(false);
+      t.authentik.user(11, "guarded", "guarded@example.test", "internal", true, "kof-website-analysts");
+      t.admin().getUtil().getRuntime().invalidateCache();
+      t.admin().getUtil().getRuntime().setMapperState(null);
+      JSONObject claims = new JSONObject().put("groups", List.of("kof-website-analysts")).put("sub", "11").put("email", "guarded@example.test")
+         .put("qqq_policy", new JSONObject(policyOf("{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}")));
+      QSession session = new QSession();
+      new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, session, Map.of("jwtPayloadJsonObject", claims));
+      assertThat(session.getPermissions()).as("a Deny only removes access: it is applied even while the guard blocks").doesNotContain("cms_page.read");
+
+      ///////////////////////////////////////////////////////////////////////
+      // one invalid policy elsewhere blocks the guard but must not switch   //
+      // off the valid Deny of a different user                              //
+      ///////////////////////////////////////////////////////////////////////
+      setPolicy("kof-website-publishers", policyOf(BAD_STATEMENT));
+      t.admin().getUtil().getRuntime().setMapperState(null);
+      QSession again = new QSession();
+      new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, again, Map.of("jwtPayloadJsonObject", claims));
+      assertThat(again.getPermissions()).doesNotContain("cms_page.read");
+   }
+
+
+
+   /*******************************************************************************
+    ** The typed API tells void from absent and applies a Deny to the host's own
+    ** permissions.
+    *******************************************************************************/
+   @Test
+   void resolveResultCarriesVoidAndDenials() throws Exception
+   {
+      setPolicy("kof-website-analysts", policyOf(DENY_PAGE_ALL));
+      AuthentikGroupPermissionMapper mapper = new AuthentikGroupPermissionMapper();
+      com.kingsrook.qbits.authentik.policy.PolicyResult denied = mapper.resolveResult(t.qInstance, List.of("kof-website-analysts"), "100", "x@example.test", true);
+      assertThat(denied.isVoid()).isFalse();
+      assertThat(denied.apply(Set.of("cms_page.read", "service.send"))).contains("service.send").doesNotContain("cms_page.read");
+      com.kingsrook.qbits.authentik.policy.PolicyResult unknown = mapper.resolveResult(t.qInstance, List.of("kof-website-analysts", "ghost"), "100", "x@example.test", true);
+      assertThat(unknown.isVoid()).isTrue();
+      assertThat(unknown.apply(Set.of("service.send"))).isEmpty();
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** A Deny in a grandparent is released when the link to its child is removed.
+    *******************************************************************************/
+   @Test
+   void removingTheLinkBelowAGrandparentDenyIsAGrant() throws Exception
+   {
+      setPolicy("kof-website-analysts", policyOf(DENY_PAGE_ALL));
+      t.authentik.group("kof-middle", false, List.of(), List.of(), "kof-website-analysts");
+      t.authentik.group("kof-leaf", false, List.of(), List.of(), "kof-middle");
+      t.admin().getUtil().getRuntime().invalidateCache();
+      AuthentikAdmin.AdminResult refused = t.admin().execute(AdminRequest.of(AdminAction.EDIT_GROUP, t.authentik.pk("kof-leaf"), "x").with("parents", "none"));
+      assertThat(refused.message()).contains("withholds permissions you do not hold yourself", "cms_page.delete");
+   }
+
+
+
+   /*******************************************************************************
+    ** The group fingerprint covers a custom policy attribute outside qqq.io/.
+    *******************************************************************************/
+   @Test
+   void fingerprintCoversTheConfiguredPolicyAttribute() throws Exception
+   {
+      t.config.withPolicyAttribute("myapp/policy");
+      String group = "kof-website-analysts";
+      t.authentik.groupByName(group).getJSONObject("attributes").put("myapp/policy", policyOf(DENY_PAGE_ALL));
+      t.admin().getUtil().getRuntime().invalidateCache();
+      String before = com.kingsrook.qbits.authentik.admin.AuthentikSafety.groupFingerprint(t.authentik.groupByName(group), "myapp/policy");
+      t.authentik.groupByName(group).getJSONObject("attributes").put("myapp/policy", policyOf(DENY_PAGE_DELETE));
+      t.admin().getUtil().getRuntime().invalidateCache();
+      assertThat(com.kingsrook.qbits.authentik.admin.AuthentikSafety.groupFingerprint(t.authentik.groupByName(group), "myapp/policy")).isNotEqualTo(before);
+      AuthentikAdmin.AdminResult stale = t.admin().execute(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk(group), "because")
+         .with(AuthentikAdmin.POLICY_DOCUMENT, policyOf(DENY_PAGE_ALL)).with("expectedFingerprint", before));
+      assertThat(stale.message()).contains("was changed");
+   }
+
+
+
+   /*******************************************************************************
+    ** resolveResult reports the full rules: a user with only an Allow is neither
+    ** absent nor void.
+    *******************************************************************************/
+   @Test
+   void resolveResultReportsAbsentAndVoidFromTheFullRules() throws Exception
+   {
+      AuthentikGroupPermissionMapper mapper = new AuthentikGroupPermissionMapper();
+      setPolicy("kof-website-analysts", PAGE_READ_EDIT);
+      com.kingsrook.qbits.authentik.policy.PolicyResult allowOnly = mapper.resolveResult(t.qInstance, List.of("kof-website-analysts"), "100", "x@example.test", true);
+      assertThat(allowOnly.isAbsent()).isFalse();
+      assertThat(allowOnly.isVoid()).isFalse();
+      assertThat(allowOnly.rules().hasDeny()).isFalse();
+      assertThat(allowOnly.rules().isEmpty()).isFalse();
+      setPolicy("kof-website-analysts", NO_STATEMENTS);
+      t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").remove("qqq.io/policy");
+      t.admin().getUtil().getRuntime().invalidateCache();
+      assertThat(mapper.resolveResult(t.qInstance, List.of("kof-website-analysts"), "100", "x@example.test", true).isAbsent()).isTrue();
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** The cut-over guard blocks, one of the user's groups has a document with no
+    ** Statement (void), another has a Deny, and the host source returns the denied
+    ** permission: nothing but break-glass is granted, the denied permission above all.
+    *******************************************************************************/
+   @Test
+   void blockedAndVoidGrantsNothingBeyondBreakGlass() throws Exception
+   {
+      t.config.withCutoverGuardGroups(List.of("kof-website-analysts"));
+      Set<String> hostPermissions = Set.of("cms_page.read", "cms_page.edit");
+      t.config.withHostPermissionSource((email, groups) -> hostPermissions);
+      t.config.withStaticGroupPermissions(Map.of("kof-website-analysts", List.of("cms_page.read", "static.keep")));
+      t.config.withMapperEnabled(true).withMapperOverride(false);
+      setPolicy("kof-website-analysts", policyOf("{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}"));
+      setPolicy("kof-website-publishers", "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\"}");
+      t.authentik.user(12, "blocker", "blocker@example.test", "internal", true, "kof-website-analysts");
+      t.admin().getUtil().getRuntime().invalidateCache();
+      t.admin().getUtil().getRuntime().setMapperState(null);
+      assertThat(AccessComparison.state(t.admin().getUtil().getRuntime(), t.admin().getUtil()).status()).as("the guard is really blocking").isEqualTo(AccessComparison.Status.BLOCKED);
+      JSONObject claims = new JSONObject().put("groups", List.of("kof-website-analysts", "kof-website-publishers")).put("sub", "100").put("email", "x@example.test");
+      QSession session = new QSession();
+      session.setPermissions(Set.of("other.keep"));
+      new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, session, Map.of("jwtPayloadJsonObject", claims));
+      assertThat(session.getPermissions()).as("blocked + void: floor, host and earlier permissions are all cleared").isEmpty();
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** A bootstrap (break-glass) operator keeps every identity permission when their
+    ** own group is void or denies authentik.*, so they can still repair policies.
+    *******************************************************************************/
+   @Test
+   void bootstrapOperatorKeepsBreakGlassWhenTheirGroupIsVoidOrDenied() throws Exception
+   {
+      t.config.withBootstrapOperatorSubjects("1");
+      List<String> identity = java.util.Arrays.stream(IdentityPermission.values()).map(IdentityPermission::getSessionPermission).toList();
+      setPolicy("kof-website-publishers", policyOf(BAD_STATEMENT));
+      assertThat(t.admin().operator().permissions()).as("void group").containsAll(identity);
+      setPolicy("kof-website-publishers", policyOf("{\"Effect\":\"Deny\",\"Permission\":[\"authentik.policies.manage.hasAccess\",\"authentik.users.manage.hasAccess\"]}"));
+      assertThat(t.admin().operator().permissions()).as("denied identity names").containsAll(identity);
+      assertThat(t.admin().operator().denials().hasDeny()).isTrue();
+   }
+
+
+
+   /*******************************************************************************
+    ** Break-glass survives a void policy at sign-in with a real bootstrap user.
+    *******************************************************************************/
+   @Test
+   void bootstrapUserKeepsOnlyBreakGlassUnderVoid() throws Exception
+   {
+      t.authentik.user(10, "boot10", "boot10@example.test", "internal", true, "kof-website-analysts");
+      t.config.withBootstrapOperatorSubjects("10");
+      setPolicy("kof-website-analysts", policyOf(BAD_STATEMENT));
+      List<String> identity = java.util.Arrays.stream(IdentityPermission.values()).map(IdentityPermission::getSessionPermission).toList();
+      QSession session = signIn(null, Set.of("other.keep"), "10", "kof-website-analysts");
+      assertThat(session.getPermissions()).containsExactlyInAnyOrderElementsOf(identity);
+   }
+
+
+
+   /*******************************************************************************
+    ** An invalid CLAIM alone voids the user (the graph is valid) and clears the
+    ** floors too.
+    *******************************************************************************/
+   @Test
+   void voidClaimAloneClearsFloorsAndEarlierPermissions() throws Exception
+   {
+      t.config.withStaticGroupPermissions(Map.of("kof-website-analysts", List.of("static.keep")));
+      QSession fine = signIn(null, Set.of("other.keep"), "100", "kof-website-analysts");
+      assertThat(fine.getPermissions()).contains("static.keep", "other.keep");
+      QSession voided = signIn(policyOf(BAD_STATEMENT), Set.of("other.keep"), "100", "kof-website-analysts");
+      assertThat(voided.getPermissions()).isEmpty();
+   }
+
+
+
+   /*******************************************************************************
+    ** The cut-over guard cannot run (the client throws): its last known real state
+    ** stands; with none it blocks, and blocking withholds the policies' grants.
+    *******************************************************************************/
+   @Test
+   void guardErrorAtSignInUsesLastKnownStateOrBlocks() throws Exception
+   {
+      AuthentikGroupPermissionMapper broken = new AuthentikGroupPermissionMapper()
+      {
+         @Override
+         protected com.kingsrook.qbits.authentik.client.AuthentikActionUtil client(com.kingsrook.qqq.backend.core.model.metadata.QInstance qInstance)
+         {
+            throw (new IllegalStateException("boom"));
+         }
+      };
+      t.config.withMapperEnabled(true).withMapperOverride(true);
+      t.config.withHostPermissionSource((email, groups) -> Set.of("host.today"));
+      String claimPolicy = policyOf("{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}");
+      JSONObject claims = new JSONObject().put("groups", List.of()).put("sub", "100").put("email", "x@example.test").put("qqq_policy", new JSONObject(claimPolicy));
+      var runtime = com.kingsrook.qbits.authentik.AuthentikRuntime.forBackend(t.config.getApiBackendName());
+      runtime.markMapperInvoked();
+
+      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.ACTIVE, "recent", java.time.Instant.now()));
+      QSession active = new QSession();
+      broken.customizeSession(t.qInstance, active, Map.of("jwtPayloadJsonObject", claims));
+      assertThat(active.getPermissions()).as("last known ACTIVE: the claim's grants apply").contains("cms_page.read").doesNotContain("host.today");
+
+      runtime.setMapperState(null);
+      QSession blocked = new QSession();
+      broken.customizeSession(t.qInstance, blocked, Map.of("jwtPayloadJsonObject", claims));
+      assertThat(blocked.getPermissions()).as("no known state: blocked, today's access").contains("host.today").doesNotContain("cms_page.read");
+   }
+
 }

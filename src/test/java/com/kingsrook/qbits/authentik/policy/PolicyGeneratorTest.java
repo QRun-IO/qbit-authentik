@@ -41,7 +41,7 @@ class PolicyGeneratorTest
    {
       JSONObject doc = PolicyGenerator.generate(List.of("cms_page.edit", "contentApp.hasAccess", "cms_page.read", "cms_media.read"), PolicyFormat.DEFAULT);
 
-      assertThat(PolicyGenerator.toCompact(doc)).isEqualTo("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":["
+      assertThat(PolicyGenerator.toCompact(doc)).isEqualTo("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":["
          + "{\"Effect\":\"Allow\",\"Action\":[\"hasAccess\"],\"Resource\":[\"contentApp\"]},"
          + "{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms_media\",\"cms_page\"]},"
          + "{\"Effect\":\"Allow\",\"Action\":[\"edit\"],\"Resource\":[\"cms_page\"]}]}");
@@ -49,7 +49,7 @@ class PolicyGeneratorTest
       assertThat(PolicyGenerator.toPretty(doc)).isEqualTo("""
          {
            "PolicySpec": "qqq-iam",
-           "PolicyVersion": "1.0.0",
+           "PolicyVersion": "1.1.0",
            "Statement": [
              {
                "Effect": "Allow",
@@ -87,9 +87,9 @@ class PolicyGeneratorTest
    void emptyDocument() throws Exception
    {
       JSONObject doc = PolicyGenerator.generate(List.of(), PolicyFormat.DEFAULT);
-      assertThat(PolicyGenerator.toCompact(doc)).isEqualTo("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[]}\n".trim());
-      assertThat(PolicyGenerator.toPretty(doc)).isEqualTo("{\n  \"PolicySpec\": \"qqq-iam\",\n  \"PolicyVersion\": \"1.0.0\",\n  \"Statement\": []\n}\n");
-      assertThat(PolicyParser.parseStrict(PolicyGenerator.toPretty(doc), PolicyFormat.DEFAULT).permissions()).isEmpty();
+      assertThat(PolicyGenerator.toCompact(doc)).isEqualTo("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[]}\n".trim());
+      assertThat(PolicyGenerator.toPretty(doc)).isEqualTo("{\n  \"PolicySpec\": \"qqq-iam\",\n  \"PolicyVersion\": \"1.1.0\",\n  \"Statement\": []\n}\n");
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(PolicyGenerator.toPretty(doc), PolicyFormat.DEFAULT).rules())).isEmpty();
    }
 
 
@@ -117,8 +117,8 @@ class PolicyGeneratorTest
             }
          }
          JSONObject doc = PolicyGenerator.generate(permissions, PolicyFormat.DEFAULT);
-         assertThat(PolicyParser.parseStrict(PolicyGenerator.toCompact(doc), PolicyFormat.DEFAULT).permissions()).isEqualTo(permissions);
-         assertThat(PolicyParser.parseStrict(PolicyGenerator.toPretty(doc), PolicyFormat.DEFAULT).permissions()).isEqualTo(permissions);
+         assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(PolicyGenerator.toCompact(doc), PolicyFormat.DEFAULT).rules())).isEqualTo(permissions);
+         assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(PolicyGenerator.toPretty(doc), PolicyFormat.DEFAULT).rules())).isEqualTo(permissions);
          assertThat(PolicyGenerator.toCompact(PolicyGenerator.canonical(PolicyGenerator.toPretty(doc), PolicyFormat.DEFAULT))).isEqualTo(PolicyGenerator.toCompact(doc));
       }
    }
@@ -132,11 +132,11 @@ class PolicyGeneratorTest
    @Test
    void canonicalizesHandWrittenDocuments() throws Exception
    {
-      String hand = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":["
+      String hand = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":["
          + "{\"Effect\":\"Allow\",\"Action\":[\"*\"],\"Resource\":[\"b\"]},"
          + "{\"Effect\":\"Allow\",\"Action\":[\"read\",\"read\"],\"Resource\":[\"a\",\"b\"]}]}";
       JSONObject canonical = PolicyGenerator.canonical(hand, PolicyFormat.DEFAULT);
-      assertThat(PolicyParser.parse(canonical, PolicyFormat.DEFAULT)).isEqualTo(PolicyParser.parse(hand, PolicyFormat.DEFAULT));
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(canonical, PolicyFormat.DEFAULT))).isEqualTo(PolicyTestSupport.names(PolicyParser.parse(hand, PolicyFormat.DEFAULT)));
       assertThat(PolicyGenerator.toCompact(canonical)).doesNotContain("\"*\"");
       assertThat(canonical.getJSONArray("Statement").length()).isEqualTo(5);
    }
@@ -147,13 +147,18 @@ class PolicyGeneratorTest
     **
     *******************************************************************************/
    @Test
-   void rejectsWhatCannotRoundTrip()
+   void rejectsWhatCannotRoundTrip() throws Exception
    {
-      assertThatThrownBy(() -> PolicyGenerator.generate(List.of("noaction"), PolicyFormat.DEFAULT)).isInstanceOf(PolicyParseException.class).hasMessageContaining("{resource}.{action}");
+      ///////////////////////////////////////////////////////////////////////////
+      // names that are not {resource}.{action} become named permissions; names //
+      // that cannot be a valid permission name are rejected                    //
+      ///////////////////////////////////////////////////////////////////////////
+      assertThat(PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("noaction"), PolicyFormat.DEFAULT))).contains("\"Permission\":[\"noaction\"]");
+      assertThat(PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("a.write"), PolicyFormat.DEFAULT))).contains("\"Permission\":[\"a.write\"]");
+      assertThat(PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("authentik.users.read"), PolicyFormat.DEFAULT))).contains("\"Permission\":[\"authentik.users.read\"]");
       assertThatThrownBy(() -> PolicyGenerator.generate(List.of("a."), PolicyFormat.DEFAULT)).isInstanceOf(PolicyParseException.class);
       assertThatThrownBy(() -> PolicyGenerator.generate(List.of(".read"), PolicyFormat.DEFAULT)).isInstanceOf(PolicyParseException.class);
-      assertThatThrownBy(() -> PolicyGenerator.generate(List.of("a.write"), PolicyFormat.DEFAULT)).hasMessageContaining("unknown action \"write\"");
-      assertThatThrownBy(() -> PolicyGenerator.generate(List.of("authentik.users.read"), PolicyFormat.DEFAULT)).hasMessageContaining("[A-Za-z0-9_]+");
+      assertThatThrownBy(() -> PolicyGenerator.generate(List.of("bad name.read"), PolicyFormat.DEFAULT)).isInstanceOf(PolicyParseException.class);
       assertThatThrownBy(() -> PolicyGenerator.generate(java.util.Arrays.asList((String) null), PolicyFormat.DEFAULT)).isInstanceOf(PolicyParseException.class);
    }
 
@@ -165,10 +170,10 @@ class PolicyGeneratorTest
    @Test
    void customFormat() throws Exception
    {
-      PolicyFormat custom = new PolicyFormat("acme-iam", "1.0.0", "policies", "policies");
+      PolicyFormat custom = new PolicyFormat("acme-iam", "1.1.0", "policies", "policies");
       JSONObject   doc    = PolicyGenerator.generate(List.of("order.read"), custom);
       assertThat(doc.getString("PolicySpec")).isEqualTo("acme-iam");
-      assertThat(PolicyParser.parse(PolicyGenerator.toCompact(doc), custom)).containsExactly("order.read");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(PolicyGenerator.toCompact(doc), custom))).containsExactly("order.read");
       assertThat(PolicyGenerator.generate(List.of("order.read"), null).getString("PolicySpec")).isEqualTo("qqq-iam");
    }
 }

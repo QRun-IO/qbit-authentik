@@ -19,6 +19,7 @@ package com.kingsrook.qbits.authentik.permissions;
 
 import java.util.List;
 import java.util.Set;
+import com.kingsrook.qbits.authentik.policy.PolicyRules;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -183,8 +184,8 @@ class EffectivePermissionResolverTest
    void excludesOnlyTheSelectedPolicy()
    {
       GroupGraph graph = new GroupGraph()
-         .add(new GroupGraph.Node("parent", "Parent", false, List.of(), List.of("cms.publish"), List.of("app"), List.of(), List.of(), List.of("cms.*", "missing")))
-         .add(new GroupGraph.Node("child", "Child", false, List.of("parent"), List.of(), List.of(), List.of(), List.of(), List.of("cms.edit")));
+         .add(new GroupGraph.Node("parent", "Parent", false, List.of(), List.of("cms.publish"), List.of("app"), List.of(), List.of(), PolicyRules.allowing(List.of("cms.delete", "missing"))))
+         .add(new GroupGraph.Node("child", "Child", false, List.of("parent"), List.of(), List.of(), List.of(), List.of(), PolicyRules.allowing(List.of("cms.edit"))));
       EffectivePermissionResolver resolver = new EffectivePermissionResolver(graph, CATALOG);
       EffectivePermissionResolver.Resolution base = resolver.resolveGroups(List.of("child", "parent"), "parent");
       assertThat(base.sessionPermissions()).containsExactly("cms.edit", "cms.publish");

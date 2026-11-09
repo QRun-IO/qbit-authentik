@@ -33,6 +33,7 @@ import com.kingsrook.qbits.authentik.permissions.AuthentikHostPermissionSource;
 import com.kingsrook.qbits.authentik.policy.PolicyCutoverWidgets;
 import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qbits.authentik.policy.PolicyParser;
+import com.kingsrook.qbits.authentik.policy.PolicyTestSupport;
 import com.kingsrook.qqq.backend.core.actions.dashboard.RenderWidgetAction;
 import com.kingsrook.qqq.backend.core.actions.processes.RunProcessAction;
 import com.kingsrook.qqq.backend.core.model.actions.processes.ProcessSummaryLine;
@@ -196,10 +197,21 @@ class PolicyCutoverTest
       new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, blocked, context);
       assertThat(blocked.getPermissions()).contains("cms_page.read", "cms_page.edit", "cms.publish.hasAccess");
 
+      ///////////////////////////////////////////////////////////////////////
+      // blocked still means today's access, minus every valid Deny          //
+      ///////////////////////////////////////////////////////////////////////
+      Map<String, Object> denyContext = new HashMap<>(context);
+      denyContext.put("idToken", new JSONObject().put("qqq_policy", new JSONObject(
+         "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"edit\"],\"Resource\":[\"cms_page\"]}]}")));
+      runtime.setMapperState(null);
+      QSession blockedWithDeny = new QSession();
+      new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, blockedWithDeny, denyContext);
+      assertThat(blockedWithDeny.getPermissions()).contains("cms_page.read", "cms.publish.hasAccess").doesNotContain("cms_page.edit");
+
       t.config.withStaticGroupPermissions(Map.of("kof-website-publishers", List.of("cms_page.read", "cms_page.edit", "cms.publish.hasAccess")));
       t.config.withCutoverGuardGroups(List.of());
       t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy",
-         "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"delete\"],\"Resource\":[\"cms_page\"]}]}");
+         "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"delete\"],\"Resource\":[\"cms_page\"]}]}");
       t.config.withStaticGroupPermissions(Map.of());
       runtime.invalidateCache();
       runtime.setMapperState(null);
@@ -237,7 +249,7 @@ class PolicyCutoverTest
       AuthentikAdmin.AdminResult result = t.admin().execute(t.admin().withGeneratedPolicy(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk("kof-website-publishers"), "seed")));
       assertThat(result.ok()).as(result.message()).isTrue();
       JSONObject attributes = t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes");
-      assertThat(PolicyParser.parse(attributes.get("qqq.io/policy"), PolicyFormat.DEFAULT)).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(attributes.get("qqq.io/policy"), PolicyFormat.DEFAULT))).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
       assertThat(attributes.getJSONArray("qqq.io/permissions").toList()).contains("cms.publish.hasAccess");
 
       assertThat(t.admin().execute(t.admin().withGeneratedPolicy(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk("kof-website-publishers"), "again"))).noChange()).isTrue();
@@ -245,4 +257,106 @@ class PolicyCutoverTest
       t.config.withHostPermissionSource(null);
       assertThat(t.admin().execute(t.admin().withGeneratedPolicy(AdminRequest.of(AdminAction.SAVE_POLICY, analysts, "x"))).message()).contains("no host permission source");
    }
+
+
+   /*******************************************************************************
+    ** A Deny that removes a permission from a guard-group member is a deliberate
+    ** removal: it does not trip the cut-over guard.
+    *******************************************************************************/
+   @Test
+   void denyIsADeliberateRemovalNotAGuardFailure() throws Exception
+   {
+      t.config.withMapperEnabled(true);
+      t.config.withStaticGroupPermissions(Map.of("identity-admins", List.of("nothing.here.hasAccess", "kof22.analytics.hasAccess")));
+      String head = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Permission\":[\"cms.publish.hasAccess\"]},{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"cms_page\"]}";
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy", head + "]}");
+      runtime.invalidateCache();
+      assertThat(state().status()).as(state().message()).isEqualTo(AccessComparison.Status.ACTIVE);
+
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy",
+         head + ",{\"Effect\":\"Deny\",\"Action\":[\"edit\"],\"Resource\":[\"cms_page\"]}]}");
+      runtime.invalidateCache();
+      assertThat(state().status()).as(state().message()).isEqualTo(AccessComparison.Status.ACTIVE);
+   }
+
+
+
+   /*******************************************************************************
+    ** An invalid policy keeps the guard blocking (fail safe) and the message says
+    ** so.
+    *******************************************************************************/
+   @Test
+   void voidPolicyKeepsBlockingAndSaysSo() throws Exception
+   {
+      t.config.withMapperEnabled(true);
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy",
+         "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Maybe\"}]}");
+      runtime.invalidateCache();
+      AccessComparison.State state = state();
+      assertThat(state.status()).isEqualTo(AccessComparison.Status.BLOCKED);
+      assertThat(state.message()).contains("invalid policy");
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** Compare Access rows: a Deny is not counted as lost; an invalid policy is
+    ** flagged as voiding the person's access.
+    *******************************************************************************/
+   @Test
+   void compareRowsExcludeDeniedAndFlagVoid() throws Exception
+   {
+      String head = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"cms_page\"]}";
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy",
+         head + ",{\"Effect\":\"Deny\",\"Action\":[\"edit\"],\"Resource\":[\"cms_page\"]}]}");
+      runtime.invalidateCache();
+      AccessComparison.Row row = AccessComparison.run(t.config, AuthentikActionUtil.forBackend(t.config.getApiBackendName()), runtime.getPermissionCatalog())
+         .stream().filter(r -> r.username().equals("operator")).findFirst().orElseThrow();
+      assertThat(row.after()).doesNotContain("cms_page.edit");
+      assertThat(row.removed()).doesNotContain("cms_page.edit");
+      assertThat(row.voided()).isFalse();
+
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy", head + ",{\"Effect\":\"Maybe\"}]}");
+      runtime.invalidateCache();
+      AccessComparison.Row voidRow = AccessComparison.run(t.config, AuthentikActionUtil.forBackend(t.config.getApiBackendName()), runtime.getPermissionCatalog())
+         .stream().filter(r -> r.username().equals("operator")).findFirst().orElseThrow();
+      assertThat(voidRow.voided()).isTrue();
+      assertThat(voidRow.removed()).containsAll(voidRow.before());
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** When the guard cannot run (an Authentik error), the last known state stands
+    ** instead of flipping to BLOCKED; with no earlier state it blocks.
+    *******************************************************************************/
+   @Test
+   void guardErrorKeepsTheLastKnownState() throws Exception
+   {
+      t.config.withMapperEnabled(true);
+      t.config.withStaticGroupPermissions(Map.of("identity-admins", List.copyOf(SOURCE.userPermissions(null, List.of("identity-admins")))));
+      assertThat(state().status()).isEqualTo(AccessComparison.Status.ACTIVE);
+
+      AuthentikActionUtil failing = org.mockito.Mockito.spy(AuthentikActionUtil.forBackend(t.config.getApiBackendName()));
+      org.mockito.Mockito.doThrow(new com.kingsrook.qqq.backend.core.exceptions.QException("Authentik 503")).when(failing).groupGraphWithMembers();
+      java.time.Instant earlier = java.time.Instant.now().minusSeconds(600);
+      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.ACTIVE, "earlier", earlier));
+      AccessComparison.State kept = AccessComparison.state(runtime, failing);
+      assertThat(kept.status()).as("keeps the last known state").isEqualTo(AccessComparison.Status.ACTIVE);
+      assertThat(kept.checkedAt()).as("the original time is not renewed").isEqualTo(earlier);
+
+      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.OFF, "off", earlier));
+      assertThat(AccessComparison.state(runtime, failing).status()).as("OFF is never carried forward").isEqualTo(AccessComparison.Status.BLOCKED);
+
+      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.ACTIVE, "too old", java.time.Instant.now().minus(AccessComparison.STATE_MAX_STALE).minusSeconds(60)));
+      assertThat(AccessComparison.state(runtime, failing).status()).as("past the staleness bound the guard blocks").isEqualTo(AccessComparison.Status.BLOCKED);
+
+      runtime.setMapperState(null);
+      assertThat(AccessComparison.state(runtime, failing).status()).as("no earlier state: block").isEqualTo(AccessComparison.Status.BLOCKED);
+   }
+
 }

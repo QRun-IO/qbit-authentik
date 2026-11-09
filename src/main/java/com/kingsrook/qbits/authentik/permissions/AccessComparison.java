@@ -49,16 +49,21 @@ public final class AccessComparison
    /** How long a computed mapper state is reused (sign-ins read it). */
    public static final Duration STATE_TTL = Duration.ofSeconds(60);
 
+   /** How long a state may stand in for a guard that cannot run, after which the guard blocks. */
+   public static final Duration STATE_MAX_STALE = Duration.ofMinutes(15);
+
    /** Banner shown wherever policies are edited while they are not enforced. */
    public static final String NOT_ENFORCED = "Policies are saved but NOT enforced at sign-in on this instance (mapper off).";
 
 
 
    /*******************************************************************************
-    ** One person.
+    ** One person. removed excludes what a policy Deny deliberately takes away
+    ** (unless an invalid policy voided the person, which removes everything and
+    ** keeps the guard blocking); voided says an invalid policy voids their access.
     *******************************************************************************/
    public record Row(int pk, String username, String email, List<String> groups, Set<String> before, Set<String> after,
-                     Set<String> added, Set<String> removed, boolean guarded)
+                     Set<String> added, Set<String> removed, boolean guarded, boolean voided)
    {
    }
 
@@ -136,8 +141,13 @@ public final class AccessComparison
          added.removeAll(before);
          Set<String> removed = new TreeSet<>(before);
          removed.removeAll(after);
+         EffectivePermissionResolver.Resolution resolution = resolver.resolveGroups(groupPks);
+         if(!resolution.voided())
+         {
+            removed.removeIf(resolution.denials()::denies);
+         }
          boolean guarded = names.stream().anyMatch(n -> config.getCutoverGuardGroups() != null && config.getCutoverGuardGroups().contains(n));
-         rows.add(new Row(pk, user.optString("username"), email, names, before, after, added, removed, guarded));
+         rows.add(new Row(pk, user.optString("username"), email, names, before, after, added, removed, guarded, resolution.voided()));
       }
       return (rows);
    }
@@ -164,8 +174,22 @@ public final class AccessComparison
    public static Set<String> mapperPermissions(AuthentikQBitConfig config, EffectivePermissionResolver resolver, Collection<String> groupPks, Collection<String> directGroupNames,
       String userPk, String userUuid, String excludePolicyOfGroupPk)
    {
-      Set<String> rs = new TreeSet<>(resolver.resolveGroups(groupPks, excludePolicyOfGroupPk).sessionPermissions());
-      rs.addAll(staticPermissions(config, directGroupNames));
+      EffectivePermissionResolver.Resolution resolution = resolver.resolveGroups(groupPks, excludePolicyOfGroupPk);
+      Set<String> rs = new TreeSet<>(resolution.sessionPermissions());
+      ///////////////////////////////////////////////////////////////////////
+      // the static fallback is a grant like any other: a Deny removes it, an //
+      // invalid policy voids it; only the bootstrap names below are exempt   //
+      ///////////////////////////////////////////////////////////////////////
+      Set<String> floor = new TreeSet<>(staticPermissions(config, directGroupNames));
+      if(resolution.voided())
+      {
+         floor.clear();
+      }
+      else
+      {
+         floor.removeIf(resolution.denials()::denies);
+      }
+      rs.addAll(floor);
       Set<String> subjects = config.getResolvedBootstrapSubjects();
       if(subjects.contains(userPk) || (userUuid != null && !userUuid.isEmpty() && subjects.contains(userUuid)))
       {
@@ -204,6 +228,34 @@ public final class AccessComparison
    public static List<Row> guardFailures(List<Row> rows)
    {
       return (rows.stream().filter(r -> r.guarded() && !r.removed().isEmpty()).toList());
+   }
+
+
+
+   /*******************************************************************************
+    ** The last computed state while the guard cannot run: only a real enforcement
+    ** state (ACTIVE, OVERRIDDEN or BLOCKED, never OFF), with its ORIGINAL time (not
+    ** renewed), and only within STATE_MAX_STALE; otherwise null.
+    *******************************************************************************/
+   static State lastKnown(AuthentikRuntime runtime)
+   {
+      State last = runtime.getMapperState();
+      if(last == null || last.status() == Status.OFF || !last.checkedAt().plus(STATE_MAX_STALE).isAfter(Instant.now()))
+      {
+         return (null);
+      }
+      return (last);
+   }
+
+
+
+   /*******************************************************************************
+    ** The last known state (see lastKnown), or BLOCKED with this reason.
+    *******************************************************************************/
+   public static State lastKnownOrBlocked(AuthentikRuntime runtime, String reason)
+   {
+      State last = lastKnown(runtime);
+      return (last != null ? last : new State(Status.BLOCKED, reason, Instant.now()));
    }
 
 
@@ -252,13 +304,24 @@ public final class AccessComparison
                + String.join(", ", config.getCutoverGuardGroups()) + " loses a permission).", Instant.now()));
          }
          List<String> names = failures.stream().map(Row::username).limit(5).toList();
+         long voided = failures.stream().filter(Row::voided).count();
          return (new State(Status.BLOCKED, "Policies are saved but NOT enforced at sign-in: the cut-over guard found " + failures.size() + " member(s) of "
             + String.join(", ", config.getCutoverGuardGroups()) + " who would lose permissions (" + String.join(", ", names)
-            + "). Sign-in keeps today's access until the policies cover it, or the owner overrides the guard.", Instant.now()));
+            + ")" + (voided == 0 ? "" : "; " + voided + " of them have an invalid policy that voids their access")
+            + ". Sign-in keeps today's access (Deny statements are not applied to it) until the policies cover it, or the owner overrides the guard.", Instant.now()));
       }
       catch(Exception e)
       {
-         LOG.warn("The cut-over guard could not run; the mapper stays inactive", logPair("error", e.getMessage()));
+         ///////////////////////////////////////////////////////////////////
+         // an Authentik error must not flip the state: keep the last known //
+         // one (and say so); with none, block                               //
+         ///////////////////////////////////////////////////////////////////
+         LOG.error("The cut-over guard could not run", logPair("errorType", e.getClass().getSimpleName()));
+         State last = lastKnown(runtime);
+         if(last != null)
+         {
+            return (last);
+         }
          return (new State(Status.BLOCKED, "Policies are saved but NOT enforced at sign-in: the cut-over guard could not check Authentik ("
             + e.getMessage() + "). Sign-in keeps today's access.", Instant.now()));
       }

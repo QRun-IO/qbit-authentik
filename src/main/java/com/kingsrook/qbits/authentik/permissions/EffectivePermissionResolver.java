@@ -26,6 +26,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import com.kingsrook.qbits.authentik.policy.PolicyPermissions;
+import com.kingsrook.qbits.authentik.policy.PolicyRules;
+import com.kingsrook.qbits.authentik.policy.PolicyTerm;
+import com.kingsrook.qbits.authentik.policy.PolicyUniverse;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
@@ -36,7 +39,14 @@ import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
  ** section 5.6). Full access uses the explicit instance or current QContext.
  **
  ** Rules:
- ** - A full-access policy marker expands to all current instance/catalog names.
+ ** - Policies are typed rules (policy.PolicyRules). Allow terms expand against
+ **   the live universe (full access, prefix resources); Deny terms subtract
+ **   from EVERYTHING the user's groups grant, qqq.io/permissions included. A
+ **   Deny anywhere wins; there is no ordering.
+ ** - ONE invalid policy among the groups (and ancestors) voids all of them:
+ **   the user gets no permissions and no app access. Dropping only the bad
+ **   group could drop a Deny while other groups' Allow statements survive.
+ ** - Full access expands to all current instance/catalog names.
  ** - A group confers the union of qqq.io/permissions on itself and every
  **   ancestor ("inherited parents").
  ** - "authentik.*" expands to every identity permission; an identity short
@@ -52,14 +62,42 @@ public class EffectivePermissionResolver
    private final GroupGraph  graph;
    private final Set<String> catalog;
    private final QInstance qInstance;
+   private final PolicyUniverse universe;
 
 
 
    /*******************************************************************************
     ** Result for a set of groups.
     *******************************************************************************/
-   public record Resolution(Set<String> sessionPermissions, Map<String, Set<String>> grantedBy, Set<String> unknown, Set<String> appAccess)
+   public record Resolution(Set<String> sessionPermissions, Map<String, Set<String>> grantedBy, Set<String> unknown, Set<String> appAccess, PolicyRules denials, PolicyRules rules)
    {
+      /*******************************************************************************
+       ** A resolution whose rules are only its denials.
+       *******************************************************************************/
+      public Resolution(Set<String> sessionPermissions, Map<String, Set<String>> grantedBy, Set<String> unknown, Set<String> appAccess, PolicyRules denials)
+      {
+         this(sessionPermissions, grantedBy, unknown, appAccess, denials, denials);
+      }
+
+
+      /*******************************************************************************
+       ** A resolution with no policy denials.
+       *******************************************************************************/
+      public Resolution(Set<String> sessionPermissions, Map<String, Set<String>> grantedBy, Set<String> unknown, Set<String> appAccess)
+      {
+         this(sessionPermissions, grantedBy, unknown, appAccess, PolicyRules.EMPTY);
+      }
+
+
+
+      /*******************************************************************************
+       ** Whether an invalid policy voided this user's access (the permissions are
+       ** empty and the denials are void).
+       *******************************************************************************/
+      public boolean voided()
+      {
+         return (denials.isVoid());
+      }
    }
 
 
@@ -84,6 +122,18 @@ public class EffectivePermissionResolver
     *******************************************************************************/
    public EffectivePermissionResolver(GroupGraph graph, Collection<String> catalog, QInstance qInstance)
    {
+      this(graph, catalog, qInstance, null);
+   }
+
+
+
+   /*******************************************************************************
+    ** Resolve with an explicit permission universe (the test seam for golden
+    ** vectors); null means the live universe of the instance or QContext.
+    *******************************************************************************/
+   public EffectivePermissionResolver(GroupGraph graph, Collection<String> catalog, QInstance qInstance, PolicyUniverse universe)
+   {
+      this.universe = universe;
       this.graph = graph;
       this.qInstance = qInstance;
       this.catalog = catalog == null ? null : new TreeSet<>(catalog);
@@ -118,8 +168,11 @@ public class EffectivePermissionResolver
       Map<String, Set<String>> grantedBy   = new LinkedHashMap<>();
       Set<String>              unknown     = new TreeSet<>();
       Set<String>              appAccess   = new TreeSet<>();
+      List<PolicyRules>        policies    = new ArrayList<>();
+      PolicyUniverse           live        = memoized(universe());
 
-      Set<String> visited = new LinkedHashSet<>();
+      Set<String> visited       = new LinkedHashSet<>();
+      boolean     missingParent = false;
       for(String pk : groupPks)
       {
          for(GroupGraph.Node node : graph.selfAndAncestors(pk))
@@ -128,28 +181,104 @@ public class EffectivePermissionResolver
             {
                continue;
             }
+            for(String parent : node.parentPks())
+            {
+               missingParent |= graph.byPk(parent) == null;
+            }
             appAccess.addAll(node.appAccess());
-            List<String> raws = new ArrayList<>(node.permissions());
+            for(String raw : node.permissions())
+            {
+               grant(expand(raw), raw, node, permissions, grantedBy, unknown);
+            }
             if(!node.pk().equals(excludePolicyOfGroupPk))
             {
-               raws.addAll(node.policyPermissions());
-            }
-            for(String raw : raws)
-            {
-               Set<String> expanded = expand(raw);
-               if(expanded.isEmpty())
+               policies.add(node.policy());
+               for(PolicyTerm term : node.policy().allowTerms())
                {
-                  unknown.add(raw);
-               }
-               for(String permission : expanded)
-               {
-                  permissions.add(permission);
-                  grantedBy.computeIfAbsent(permission, k -> new TreeSet<>()).add(node.name());
+                  grant(term.expand(live), term instanceof PolicyTerm.Exact exact ? exact.name() : null, node, permissions, grantedBy, unknown);
                }
             }
          }
       }
-      return (new Resolution(permissions, grantedBy, unknown, appAccess));
+
+      ////////////////////////////////////////////////////////////////////////
+      // one invalid policy voids every group of the user; a Deny anywhere  //
+      // removes what any source (policy or qqq.io/permissions) granted     //
+      ////////////////////////////////////////////////////////////////////////
+      //////////////////////////////////////////////////////////////////////
+      // a parent the graph does not know may hold a Deny: void, like a    //
+      // missing group                                                      //
+      //////////////////////////////////////////////////////////////////////
+      PolicyRules merged  = missingParent ? PolicyRules.voided("a parent group is not in the group graph") : PolicyRules.merge(policies);
+      PolicyRules denials = merged.denialsOnly();
+      if(denials.isVoid())
+      {
+         return (new Resolution(new TreeSet<>(), new LinkedHashMap<>(), unknown, new TreeSet<>(), denials, merged));
+      }
+      permissions.removeIf(denials::denies);
+      grantedBy.keySet().removeIf(denials::denies);
+      return (new Resolution(permissions, grantedBy, unknown, appAccess, denials, merged));
+   }
+
+
+
+   /*******************************************************************************
+    ** Record what a node granted; a name that expanded to nothing is unknown.
+    *******************************************************************************/
+   private static void grant(Set<String> expanded, String raw, GroupGraph.Node node, Set<String> permissions, Map<String, Set<String>> grantedBy, Set<String> unknown)
+   {
+      if(expanded.isEmpty() && raw != null)
+      {
+         unknown.add(raw);
+      }
+      for(String permission : expanded)
+      {
+         permissions.add(permission);
+         grantedBy.computeIfAbsent(permission, k -> new TreeSet<>()).add(node.name());
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** The universe symbolic terms expand against: the explicit one, else every
+    ** current permission of the instance (never cached across calls).
+    *******************************************************************************/
+   public PolicyUniverse universe()
+   {
+      if(universe != null)
+      {
+         return (universe);
+      }
+      return (() -> PolicyPermissions.allPermissions(qInstance == null ? QContext.getQInstance() : qInstance, catalog));
+   }
+
+
+
+   /*******************************************************************************
+    ** Evaluate a universe at most once.
+    *******************************************************************************/
+   private static PolicyUniverse memoized(PolicyUniverse source)
+   {
+      List<Set<String>> cache = new ArrayList<>();
+      return (() ->
+      {
+         if(cache.isEmpty())
+         {
+            cache.add(source.names());
+         }
+         return (cache.get(0));
+      });
+   }
+
+
+
+   /*******************************************************************************
+    ** Every permission full access grants now (the live universe).
+    *******************************************************************************/
+   public Set<String> fullAccessPermissions()
+   {
+      return (new TreeSet<>(universe().names()));
    }
 
 
@@ -176,11 +305,6 @@ public class EffectivePermissionResolver
          return (rs);
       }
       String name = raw.trim();
-      if(name.equals(PolicyPermissions.FULL_ACCESS))
-      {
-         return (PolicyPermissions.allPermissions(qInstance == null ? QContext.getQInstance() : qInstance, catalog));
-      }
-
       if(name.equals(IdentityPermission.WILDCARD))
       {
          for(IdentityPermission permission : IdentityPermission.values())
