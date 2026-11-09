@@ -105,6 +105,9 @@ class BlueprintClaimExpressionTest
       add(cases, names, "statement not a list", good, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":{}}");
 
       add(cases, names, "nested duplicate keys", good, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"a\"]}]}");
+      add(cases, names, "extra top-level key", good, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[],\"Extra\":true}");
+      add(cases, names, "missing Statement", good, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\"}");
+      add(cases, names, "misspelled Statement", good, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statments\":[]}");
       add(cases, names, "blank string", good, "   ");
       add(cases, names, "number", good, 5);
       add(cases, names, "boolean", good, true);

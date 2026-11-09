@@ -235,11 +235,25 @@ class AuthentikRefreshingPermissionMapperTest
       mapper.active = true;
       mapper.policy = new com.kingsrook.qbits.authentik.policy.PolicyResult(com.kingsrook.qbits.authentik.policy.PolicyRules.voided("bad"), Set.of());
       mapper.refresh(instance, session);
-      assertThat(session.getPermissions()).as("enforced and void: no floors").containsExactly("mirror.hasAccess");
+      assertThat(session.getPermissions()).as("void: nothing, not even the mirror's stored grants").isEmpty();
+
+      mapper.active = false;
+      mapper.refresh(instance, session);
+      assertThat(session.getPermissions()).as("void while blocked: still nothing, host source included").isEmpty();
 
       mapper.policy = com.kingsrook.qbits.authentik.policy.PolicyResult.unreadable();
+      mapper.active = true;
       mapper.refresh(instance, session);
-      assertThat(session.getPermissions()).as("policies unreadable: no floors").containsExactly("mirror.hasAccess");
+      assertThat(session.getPermissions()).as("unreadable: only the configured outage fallbacks").containsExactlyInAnyOrder("static.keep.hasAccess", "static.denied.hasAccess");
+      mapper.active = false;
+      mapper.refresh(instance, session);
+      assertThat(session.getPermissions()).as("unreadable while blocked: host source still withheld").containsExactlyInAnyOrder("static.keep.hasAccess", "static.denied.hasAccess");
+
+      mapper.policy = new com.kingsrook.qbits.authentik.policy.PolicyResult(com.kingsrook.qbits.authentik.policy.PolicyRules.of(Set.of(), Set.of(
+         new com.kingsrook.qbits.authentik.policy.PolicyTerm.Exact("mirror.hasAccess"))), Set.of());
+      mapper.active = true;
+      mapper.refresh(instance, session);
+      assertThat(session.getPermissions()).as("a Deny beats the mirror's stored grant").doesNotContain("mirror.hasAccess");
    }
 
 
@@ -258,7 +272,7 @@ class AuthentikRefreshingPermissionMapperTest
        ** Reader runs as the system and receives the signed immutable identity.
        ***********************************************************************/
       @Override
-      protected com.kingsrook.qbits.authentik.policy.PolicyResult policyResult(QInstance instance, Set<String> groupNames, String sub, String email)
+      protected com.kingsrook.qbits.authentik.policy.PolicyResult policyResult(QInstance instance, AuthentikMirrorAccess.Access access, String sub, String email)
       {
          return (policy);
       }

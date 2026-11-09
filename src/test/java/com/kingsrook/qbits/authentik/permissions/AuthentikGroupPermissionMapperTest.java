@@ -229,7 +229,7 @@ class AuthentikGroupPermissionMapperTest
       session.setPermissions(Set.of("already.there"));
       new AuthentikGroupPermissionMapper().withGroupPermissions("phase1-child-of-identity-admins", List.of("mapper.fallback"))
          .customizeAutomatedSessionForUser(qInstance, session, scenario == null || scenario.isEmpty() ? scenario : "owner@example.test");
-      assertThat(session.getPermissions()).containsExactly("already.there");
+      assertThat(session.getPermissions()).as("an unresolved user keeps nothing, not even the session's earlier permissions").isEmpty();
    }
 
 
@@ -244,7 +244,8 @@ class AuthentikGroupPermissionMapperTest
       QSession session = new QSession();
       session.setPermissions(Set.of("already.there"));
       new AuthentikGroupPermissionMapper().customizeAutomatedSessionForUser(qInstance, session, "owner@example.test");
-      assertThat(session.getPermissions()).containsExactly("already.there");
+      assertThat(session.getPermissions()).as("an unreadable Authentik grants nothing").isEmpty();
+      session.setPermissions(Set.of("already.there"));
       AuthentikGroupPermissionMapper noRuntime = new AuthentikGroupPermissionMapper()
       {
          /*******************************************************************************
@@ -257,7 +258,7 @@ class AuthentikGroupPermissionMapperTest
          }
       };
       noRuntime.customizeAutomatedSessionForUser(qInstance, session, "owner@example.test");
-      assertThat(session.getPermissions()).containsExactly("already.there");
+      assertThat(session.getPermissions()).isEmpty();
    }
 
 
@@ -539,6 +540,25 @@ class AuthentikGroupPermissionMapperTest
       com.kingsrook.qbits.authentik.policy.PolicyResult result = mapper.resolveResult(qInstance, List.of("phase1-child-of-identity-admins"), "s", "phase1@example.test", true);
       assertThat(result.isUnavailable()).isTrue();
       assertThat(result.apply(Set.of("service.send"))).isEmpty();
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** A group pk of the user that the graph does not know may hold a Deny: the
+    ** lookup voids (only break-glass remains; the floors and earlier permissions go).
+    *******************************************************************************/
+   @Test
+   void automatedSessionWithAnUnknownGroupPkIsVoided()
+   {
+      usersWithEmail(user(99, "person@example.test").put("groups", new JSONArray().put("no-such-pk")));
+      config.withStaticGroupPermissions(Map.of("whatever", List.of("config.fallback")));
+      QSession session = new QSession();
+      session.setPermissions(Set.of("already.there"));
+      new AuthentikGroupPermissionMapper().customizeAutomatedSessionForUser(qInstance, session, "person@example.test");
+      assertThat(session.getPermissions()).isEmpty();
    }
 
 }

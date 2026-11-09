@@ -98,7 +98,7 @@ public record AuthentikMirrorSnapshot(List<QRecord> users, List<QRecord> groups,
          }
          groups.add(new QRecord().withValue("pk", pk).withValue("name", node.name())
             .withValue("parentPks", json(new TreeSet<>(node.parentPks())))
-            .withValue("attributes", AuthentikRedactor.redactText(attributes.toString(), null))
+            .withValue("attributes", redactedAttributes(attributes, config.getPolicyFormat().attribute()))
             .withValue("memberCount", node.memberPks().size()).withValue("isSuperuser", graph.isSuperuserInherited(pk))
             .withValue("refreshedAt", refreshedAt));
       }
@@ -152,6 +152,23 @@ public record AuthentikMirrorSnapshot(List<QRecord> users, List<QRecord> groups,
             .withValue("refreshedAt", refreshedAt));
       }
       return (new AuthentikMirrorSnapshot(List.copyOf(users), List.copyOf(groups), List.copyOf(memberships), refreshedAt));
+   }
+
+   /*******************************************************************************
+    ** The mirrored attributes with secret-looking values redacted EXCEPT the policy
+    ** document, which must survive byte for byte: the mirror is where the refreshing
+    ** mapper reads Deny rules, and a redacted Deny would be a lost Deny.
+    *******************************************************************************/
+   static String redactedAttributes(JSONObject attributes, String policyAttribute)
+   {
+      JSONObject rest = new JSONObject(attributes.toString());
+      Object     policy = rest.has(policyAttribute) ? rest.remove(policyAttribute) : null;
+      JSONObject safe = new JSONObject(AuthentikRedactor.redactText(rest.toString(), null));
+      if(policy != null)
+      {
+         safe.put(policyAttribute, policy);
+      }
+      return (safe.toString());
    }
 
    /*******************************************************************************

@@ -40,6 +40,9 @@ public final class AuthentikMirrorAccess
    private final String stateTable;
    private final String groupTable;
 
+   /** The most mirrored groups one read accepts; more makes the projection unavailable. Package-visible for tests. */
+   static volatile int maxGroups = 50_000;
+
    /***************************************************************************
     ** READY supplies current grants; DENIED is an authoritative inactive or
     ** absent identity; UNAVAILABLE has no usable completed/fresh projection.
@@ -50,7 +53,7 @@ public final class AuthentikMirrorAccess
     ** Immutable sets prevent cached session mutations from altering this read.
     ** This includes only directory grants, not host/static/bootstrap grants.
     ***************************************************************************/
-   public record Access(Set<String> groups, Set<String> permissions, Instant refreshedAt, String email)
+   public record Access(Set<String> groups, Set<String> permissions, Instant refreshedAt, String email, java.util.List<org.json.JSONObject> groupRows)
    {
       /***********************************************************************
        ** Defensive copies at the authorization boundary.
@@ -59,6 +62,15 @@ public final class AuthentikMirrorAccess
       {
          groups = Set.copyOf(groups);
          permissions = Set.copyOf(permissions);
+         groupRows = groupRows == null ? null : java.util.List.copyOf(groupRows);
+      }
+
+      /***********************************************************************
+       ** Without the mirrored group rows (the policies cannot be read from it).
+       ***********************************************************************/
+      public Access(Set<String> groups, Set<String> permissions, Instant refreshedAt, String email)
+      {
+         this(groups, permissions, refreshedAt, email, null);
       }
    }
 
@@ -156,8 +168,15 @@ public final class AuthentikMirrorAccess
                }
                try
                {
-                  Access access = new Access(strings(rows.getString(6)), strings(rows.getString(7)), watermark, rows.getString(9));
-                  return (rows.next() ? new Result(Status.UNAVAILABLE, null) : new Result(Status.READY, access));
+                  Set<String> groupNames = strings(rows.getString(6));
+                  Set<String> permissions = strings(rows.getString(7));
+                  String email = rows.getString(9);
+                  if(rows.next())
+                  {
+                     return (new Result(Status.UNAVAILABLE, null));
+                  }
+                  java.util.List<org.json.JSONObject> groupRows = readGroupRows(connection, watermark);
+                  return (groupRows == null ? new Result(Status.UNAVAILABLE, null) : new Result(Status.READY, new Access(groupNames, permissions, watermark, email, groupRows)));
                }
                catch(IllegalArgumentException | org.json.JSONException malformed)
                {
@@ -170,24 +189,38 @@ public final class AuthentikMirrorAccess
 
    /***************************************************************************
     ** The mirrored groups as Authentik-shaped objects (pk, name, parents and the
-    ** mirrored attributes, which include the policy document), so the Deny rules of
-    ** a user's groups can be read without the Authentik API. Internal context only.
+    ** mirrored attributes, which include the policy document), read on the SAME
+    ** connection as the user row so the Deny rules of a user's groups can be read
+    ** without the Authentik API. Every group row must carry the checkpoint's
+    ** refresh time and the table must not exceed the bound: otherwise null (the
+    ** projection is unusable, never silently partial).
     ***************************************************************************/
-   public java.util.List<org.json.JSONObject> readGroups() throws SQLException, QPermissionDeniedException
+   private java.util.List<org.json.JSONObject> readGroupRows(java.sql.Connection connection, Instant watermark) throws SQLException
    {
-      if(!(QContext.getQSession() instanceof QSystemUserSession))
-      {
-         throw (new QPermissionDeniedException("Session mirror reads require the internal authentication context."));
-      }
       java.util.List<org.json.JSONObject> groups = new java.util.ArrayList<>();
-      try(var connection = connections.open(); var statement = connection.prepareStatement("SELECT pk, name, parent_pks, attributes FROM " + groupTable);
-         var rows = statement.executeQuery())
+      try(var statement = connection.prepareStatement("SELECT pk, name, parent_pks, attributes, refreshed_at FROM " + groupTable); var rows = statement.executeQuery())
       {
-         while(rows.next() && groups.size() <= 50_000)
+         while(rows.next())
          {
-            org.json.JSONObject attributes = rows.getString(4) == null || rows.getString(4).isBlank() ? new org.json.JSONObject() : new org.json.JSONObject(rows.getString(4));
-            JSONArray parents = rows.getString(3) == null || rows.getString(3).isBlank() ? new JSONArray() : new JSONArray(rows.getString(3));
-            groups.add(new org.json.JSONObject().put("pk", rows.getString(1)).put("name", rows.getString(2)).put("parents", parents).put("attributes", attributes));
+            if(groups.size() >= maxGroups)
+            {
+               return (null);
+            }
+            var refreshed = rows.getObject(5, java.time.LocalDateTime.class);
+            if(refreshed == null || !watermark.equals(refreshed.toInstant(java.time.ZoneOffset.UTC)))
+            {
+               return (null);
+            }
+            try
+            {
+               org.json.JSONObject attributes = rows.getString(4) == null || rows.getString(4).isBlank() ? new org.json.JSONObject() : new org.json.JSONObject(rows.getString(4));
+               JSONArray parents = rows.getString(3) == null || rows.getString(3).isBlank() ? new JSONArray() : new JSONArray(rows.getString(3));
+               groups.add(new org.json.JSONObject().put("pk", rows.getString(1)).put("name", rows.getString(2)).put("parents", parents).put("attributes", attributes));
+            }
+            catch(org.json.JSONException malformed)
+            {
+               return (null);
+            }
          }
       }
       return (groups);

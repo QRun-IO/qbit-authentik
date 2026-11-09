@@ -130,55 +130,59 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
       JSONObject       withPolicy = PolicyPermissions.claimsWithPolicy(context, format);
       PolicyRules      claim   = PolicyPermissions.rulesFromClaims(withPolicy, format, catalog);
 
-      qSession.setPermissions(compute(qInstance, runtime, groups, sub, email, verified, claim, withPolicy != null, catalog, qSession.getPermissions()));
+      qSession.setPermissions(compute(qInstance, runtime, groups, sub, email, verified, claim, withPolicy != null, catalog, qSession.getPermissions(), false));
       com.kingsrook.qbits.authentik.security.AuthentikTokenScopes.apply(qInstance, qSession, claims);
    }
 
 
 
    /*******************************************************************************
-    ** The permissions of one sign-in. The policy claim carries the same group data
-    ** as the graph read; the union also covers an unreachable API. A Deny from
-    ** either source removes the grant wherever it came from: policies, the static
-    ** and host floors, the session's earlier permissions, whether or not the
-    ** cut-over guard blocks (a Deny only removes access, so it cannot defeat the
-    ** guard's purpose). Only the bootstrap identity permissions (break-glass) are
-    ** exempt. An invalid policy voids the user's policy grants and, while
-    ** policies are enforced, their floors and earlier permissions too. When the
-    ** graph cannot be read and there is no claim, no Deny can be known: nothing
-    ** comes from policy and the earlier permissions are treated as voided.
+    ** The permissions of one sign-in, by the one shared rule
+    ** (SessionPermissionRules): the policy claim carries the same group data as the
+    ** graph read, and the union also covers an unreachable API; a Deny from either
+    ** source removes the grant wherever it came from, also while the cut-over guard
+    ** blocks. An invalid policy (or a missing group or parent) leaves only the
+    ** bootstrap identity permissions; an unreadable graph with no claim leaves the
+    ** configured outage fallbacks.
+    **
+    ** @param forcedVoid the caller already knows a group of the user could not be resolved
     *******************************************************************************/
    private Set<String> compute(QInstance qInstance, AuthentikRuntime runtime, List<String> groups, String sub, String email, boolean verified,
-      PolicyRules claim, boolean claimPresent, PolicyCatalog catalog, Collection<String> sessionPermissions)
+      PolicyRules claim, boolean claimPresent, PolicyCatalog catalog, Collection<String> sessionPermissions, boolean forcedVoid)
    {
-      Detailed    detailed = resolveDetailed(qInstance, groups, sub, email, verified);
-      boolean     voided   = claim.isVoid() || detailed.denials().isVoid();
-      boolean     noPolicyInformation = detailed.unavailable() && !claimPresent;
-      PolicyRules denials  = voided ? PolicyRules.EMPTY : PolicyRules.merge(List.of(claim.denialsOnly(), detailed.denials().denialsOnly()));
+      Detailed detailed = resolveDetailed(qInstance, groups, sub, email, verified);
+      boolean  voided   = forcedVoid || claim.isVoid() || detailed.denials().isVoid();
+      boolean  noPolicyInformation = detailed.unavailable() && !claimPresent;
+      SessionPermissionRules.Knowledge knowledge = voided ? SessionPermissionRules.Knowledge.VOID
+         : noPolicyInformation ? SessionPermissionRules.Knowledge.UNAVAILABLE : SessionPermissionRules.Knowledge.KNOWN;
+      PolicyRules denials = voided ? PolicyRules.EMPTY : PolicyRules.merge(List.of(claim.denialsOnly(), detailed.denials().denialsOnly()));
       if(voided)
       {
-         LOG.warn("An invalid policy voids this user's policy grants", logPair("source", claim.isVoid() ? "token claim" : "group graph"));
+         LOG.warn("An invalid policy (or a group missing from the graph) voids this user's permissions", logPair("source", forcedVoid ? "group lookup" : claim.isVoid() ? "token claim" : "group graph"));
+      }
+      else if(noPolicyInformation)
+      {
+         LOG.warn("The group graph could not be read and the token has no policy claim: no Deny can be known; only the configured fallbacks are granted");
       }
 
       Set<String> fromPolicies = new TreeSet<>();
-      if(!voided && !noPolicyInformation)
+      if(knowledge == SessionPermissionRules.Knowledge.KNOWN)
       {
          fromPolicies.addAll(detailed.fromGroups());
          fromPolicies.addAll(claim.resolve(PolicyPermissions.universe(qInstance == null ? PolicyPermissions.instanceOf(catalog) : qInstance, Set.of())));
-         fromPolicies.removeIf(denials::denies);
       }
 
-      Set<String> floor = new TreeSet<>(detailed.floor());
-      Set<String> host  = new TreeSet<>();
-      boolean     enforced = true;
+      Set<String> staticFloor = new TreeSet<>(detailed.floor());
+      Set<String> host        = new TreeSet<>();
+      boolean     enforced    = true;
       if(runtime != null)
       {
-         floor.addAll(AccessComparison.staticPermissions(runtime.getConfig(), groups));
+         staticFloor.addAll(AccessComparison.staticPermissions(runtime.getConfig(), groups));
 
          ////////////////////////////////////////////////////////////////////////
          // the cut-over guard (DESIGN.md section 12.8): while it blocks, the   //
-         // session gets today's access from the host plus the floor (static   //
-         // fallbacks, bootstrap subjects), never the policies' own grants     //
+         // session gets today's access from the host plus the floor, never    //
+         // the policies' own grants; it only matters for valid policies       //
          ////////////////////////////////////////////////////////////////////////
          runtime.markMapperInvoked();
          AccessComparison.State state = guardState(qInstance, runtime);
@@ -190,42 +194,17 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
             {
                host.addAll(source.userPermissions(email, groups));
             }
-            LOG.warn("Policies are not enforced at this sign-in; granting today's access", logPair("reason", state.message()));
+            if(voided)
+            {
+               LOG.error("A user with an invalid policy signs in while the cut-over guard blocks; they get no permissions beyond break-glass. Fix the policy.", logPair("groups", groups));
+            }
+            else
+            {
+               LOG.warn("Policies are not enforced at this sign-in; granting today's access", logPair("reason", state.message()));
+            }
          }
       }
-
-      if(voided)
-      {
-         if(enforced)
-         {
-            floor.clear();
-         }
-         else
-         {
-            LOG.error("A user with an invalid policy signs in while the cut-over guard blocks; today's access is granted without their Deny statements. Fix the policy.", logPair("groups", groups));
-         }
-      }
-      else
-      {
-         floor.removeIf(denials::denies);
-         host.removeIf(denials::denies);
-      }
-
-      Set<String> existing = new TreeSet<>(sessionPermissions == null ? Set.of() : sessionPermissions);
-      if(enforced && (voided || noPolicyInformation))
-      {
-         existing.clear();
-      }
-      else if(!voided)
-      {
-         existing.removeIf(denials::denies);
-      }
-
-      Set<String> permissions = new TreeSet<>(detailed.bootstrap());
-      permissions.addAll(floor);
-      permissions.addAll(enforced ? fromPolicies : host);
-      permissions.addAll(existing);
-      return (permissions);
+      return (SessionPermissionRules.compute(knowledge, denials, enforced, detailed.bootstrap(), staticFloor, host, fromPolicies, sessionPermissions));
    }
 
 
@@ -242,9 +221,8 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
       }
       catch(Exception e)
       {
-         AccessComparison.State last = runtime.getMapperState();
-         LOG.error("The cut-over guard could not run; keeping the last known state", logPair("hadState", last != null));
-         return (last != null ? last : new AccessComparison.State(AccessComparison.Status.BLOCKED, "The cut-over guard could not run", java.time.Instant.now()));
+         LOG.error("The cut-over guard could not run", logPair("errorType", e.getClass().getSimpleName()));
+         return (AccessComparison.lastKnownOrBlocked(runtime, "The cut-over guard could not run"));
       }
    }
 
@@ -259,7 +237,6 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
    {
       AuthentikRuntime runtime = runtime();
       Set<String> permissions = new TreeSet<>();
-      boolean computed = false;
       String email = userId == null ? "" : userId.toString().trim();
       try
       {
@@ -279,6 +256,7 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
          if(users.size() < 10 && matches == 1 && found.optBoolean("is_active", false))
          {
             List<String> groups = new ArrayList<>();
+            boolean unresolvedGroup = false;
             JSONArray groupObjects = found.optJSONArray("groups_obj");
             if(groupObjects != null)
             {
@@ -293,7 +271,11 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
                for(int i = 0; i < groupPks.length(); i++)
                {
                   GroupGraph.Node group = graph.byPk(groupPks.getString(i));
-                  if(group != null)
+                  if(group == null)
+                  {
+                     unresolvedGroup = true;
+                  }
+                  else
                   {
                      groups.add(group.name());
                   }
@@ -304,24 +286,21 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
             String userEmail = found.getString("email").trim();
             boolean verified = found.optBoolean("email_verified", false);
             PolicyCatalog catalog = qInstance == null ? (runtime == null ? null : runtime.getPolicyCatalog()) : PolicyCatalog.of(qInstance);
-            permissions = compute(qInstance, runtime, groups, sub, userEmail, verified, PolicyRules.EMPTY, false, catalog, session.getPermissions());
-            computed = true;
+            ///////////////////////////////////////////////////////////////////
+            // a group pk the graph does not know may hold a Deny: void      //
+            ///////////////////////////////////////////////////////////////////
+            permissions = compute(qInstance, runtime, groups, sub, userEmail, verified, PolicyRules.EMPTY, false, catalog, session.getPermissions(), unresolvedGroup);
          }
          else
          {
-            LOG.info("Automated session has no unique active Authentik user; granting only the static fallbacks");
+            LOG.info("Automated session has no unique active Authentik user; granting no permissions");
          }
       }
       catch(Exception e)
       {
          permissions.clear();
-         computed = false;
          // Exception messages can contain the lookup email; log only the type.
-         LOG.warn("Authentik could not be read for an automated session; granting only the static fallbacks", logPair("errorType", e.getClass().getSimpleName()));
-      }
-      if(!computed && session.getPermissions() != null)
-      {
-         permissions.addAll(session.getPermissions());
+         LOG.warn("Authentik could not be read for an automated session; granting no permissions", logPair("errorType", e.getClass().getSimpleName()));
       }
       session.setPermissions(permissions);
    }

@@ -49,6 +49,9 @@ public final class AccessComparison
    /** How long a computed mapper state is reused (sign-ins read it). */
    public static final Duration STATE_TTL = Duration.ofSeconds(60);
 
+   /** How long a state may stand in for a guard that cannot run, after which the guard blocks. */
+   public static final Duration STATE_MAX_STALE = Duration.ofMinutes(15);
+
    /** Banner shown wherever policies are edited while they are not enforced. */
    public static final String NOT_ENFORCED = "Policies are saved but NOT enforced at sign-in on this instance (mapper off).";
 
@@ -230,6 +233,34 @@ public final class AccessComparison
 
 
    /*******************************************************************************
+    ** The last computed state while the guard cannot run: only a real enforcement
+    ** state (ACTIVE, OVERRIDDEN or BLOCKED, never OFF), with its ORIGINAL time (not
+    ** renewed), and only within STATE_MAX_STALE; otherwise null.
+    *******************************************************************************/
+   static State lastKnown(AuthentikRuntime runtime)
+   {
+      State last = runtime.getMapperState();
+      if(last == null || last.status() == Status.OFF || !last.checkedAt().plus(STATE_MAX_STALE).isAfter(Instant.now()))
+      {
+         return (null);
+      }
+      return (last);
+   }
+
+
+
+   /*******************************************************************************
+    ** The last known state (see lastKnown), or BLOCKED with this reason.
+    *******************************************************************************/
+   public static State lastKnownOrBlocked(AuthentikRuntime runtime, String reason)
+   {
+      State last = lastKnown(runtime);
+      return (last != null ? last : new State(Status.BLOCKED, reason, Instant.now()));
+   }
+
+
+
+   /*******************************************************************************
     ** The mapper state of a backend (cached for STATE_TTL; sign-ins read it).
     *******************************************************************************/
    public static State state(AuthentikRuntime runtime, AuthentikActionUtil util)
@@ -285,11 +316,11 @@ public final class AccessComparison
          // an Authentik error must not flip the state: keep the last known //
          // one (and say so); with none, block                               //
          ///////////////////////////////////////////////////////////////////
-         State last = runtime.getMapperState();
-         LOG.error("The cut-over guard could not run", logPair("error", e.getMessage()), logPair("keepingLastState", last != null));
+         LOG.error("The cut-over guard could not run", logPair("errorType", e.getClass().getSimpleName()));
+         State last = lastKnown(runtime);
          if(last != null)
          {
-            return (new State(last.status(), last.message(), Instant.now()));
+            return (last);
          }
          return (new State(Status.BLOCKED, "Policies are saved but NOT enforced at sign-in: the cut-over guard could not check Authentik ("
             + e.getMessage() + "). Sign-in keeps today's access.", Instant.now()));

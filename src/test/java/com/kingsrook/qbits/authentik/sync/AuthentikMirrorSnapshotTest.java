@@ -186,4 +186,28 @@ class AuthentikMirrorSnapshotTest
       assertThat(snapshot().users().getFirst().getValueString("effectivePermissions")).as("void").isEqualTo("[]");
    }
 
+
+
+
+
+   /*******************************************************************************
+    ** Redaction rewrites secret-looking values of other attributes but never the
+    ** policy document: the refreshing mapper reads Deny rules from the mirror.
+    *******************************************************************************/
+   @Test
+   void redactionNeverTouchesThePolicyDocument()
+   {
+      org.json.JSONObject statement = new org.json.JSONObject().put("Effect", "Deny").put("Permission", new JSONArray().put("token").put("password.reset").put("secret"));
+      String stringPolicy = new org.json.JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.1.0").put("Statement", new JSONArray().put(statement)).toString();
+      for(Object policy : List.of(stringPolicy, new org.json.JSONObject(stringPolicy)))
+      {
+         team.getJSONObject("attributes").put("qqq.io/policy", policy).put("qqq.io/permissions", new JSONArray().put("authentik.users.read"));
+         String stored = snapshot().groups().stream().filter(g -> "Team".equals(g.getValueString("name"))).findFirst().orElseThrow().getValueString("attributes");
+         Object kept = new org.json.JSONObject(stored).get("qqq.io/policy");
+         assertThat(new org.json.JSONObject(kept.toString()).toString()).isEqualTo(new org.json.JSONObject(policy.toString()).toString());
+      }
+      assertThat(AuthentikMirrorSnapshot.redactedAttributes(new org.json.JSONObject().put("password", "hunter2").put("qqq.io/policy", stringPolicy), "qqq.io/policy"))
+         .doesNotContain("hunter2").contains("token");
+   }
+
 }

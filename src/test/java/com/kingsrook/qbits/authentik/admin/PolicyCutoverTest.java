@@ -343,8 +343,17 @@ class PolicyCutoverTest
 
       AuthentikActionUtil failing = org.mockito.Mockito.spy(AuthentikActionUtil.forBackend(t.config.getApiBackendName()));
       org.mockito.Mockito.doThrow(new com.kingsrook.qqq.backend.core.exceptions.QException("Authentik 503")).when(failing).groupGraphWithMembers();
-      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.ACTIVE, "earlier", java.time.Instant.now().minusSeconds(600)));
-      assertThat(AccessComparison.state(runtime, failing).status()).as("keeps the last known state").isEqualTo(AccessComparison.Status.ACTIVE);
+      java.time.Instant earlier = java.time.Instant.now().minusSeconds(600);
+      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.ACTIVE, "earlier", earlier));
+      AccessComparison.State kept = AccessComparison.state(runtime, failing);
+      assertThat(kept.status()).as("keeps the last known state").isEqualTo(AccessComparison.Status.ACTIVE);
+      assertThat(kept.checkedAt()).as("the original time is not renewed").isEqualTo(earlier);
+
+      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.OFF, "off", earlier));
+      assertThat(AccessComparison.state(runtime, failing).status()).as("OFF is never carried forward").isEqualTo(AccessComparison.Status.BLOCKED);
+
+      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.ACTIVE, "too old", java.time.Instant.now().minus(AccessComparison.STATE_MAX_STALE).minusSeconds(60)));
+      assertThat(AccessComparison.state(runtime, failing).status()).as("past the staleness bound the guard blocks").isEqualTo(AccessComparison.Status.BLOCKED);
 
       runtime.setMapperState(null);
       assertThat(AccessComparison.state(runtime, failing).status()).as("no earlier state: block").isEqualTo(AccessComparison.Status.BLOCKED);

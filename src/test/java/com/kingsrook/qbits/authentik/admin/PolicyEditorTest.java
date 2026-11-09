@@ -1070,4 +1070,34 @@ class PolicyEditorTest
       assertThat(mapper.resolveResult(t.qInstance, List.of("kof-website-analysts"), "100", "x@example.test", true).isAbsent()).isTrue();
    }
 
+
+
+
+
+   /*******************************************************************************
+    ** The cut-over guard blocks, one of the user's groups has a document with no
+    ** Statement (void), another has a Deny, and the host source returns the denied
+    ** permission: nothing but break-glass is granted, the denied permission above all.
+    *******************************************************************************/
+   @Test
+   void blockedAndVoidGrantsNothingBeyondBreakGlass() throws Exception
+   {
+      t.config.withCutoverGuardGroups(List.of("kof-website-analysts"));
+      Set<String> hostPermissions = Set.of("cms_page.read", "cms_page.edit");
+      t.config.withHostPermissionSource((email, groups) -> hostPermissions);
+      t.config.withStaticGroupPermissions(Map.of("kof-website-analysts", List.of("cms_page.read", "static.keep")));
+      t.config.withMapperEnabled(true).withMapperOverride(false);
+      setPolicy("kof-website-analysts", policyOf("{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}"));
+      setPolicy("kof-website-publishers", "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\"}");
+      t.authentik.user(12, "blocker", "blocker@example.test", "internal", true, "kof-website-analysts");
+      t.admin().getUtil().getRuntime().invalidateCache();
+      t.admin().getUtil().getRuntime().setMapperState(null);
+      assertThat(AccessComparison.state(t.admin().getUtil().getRuntime(), t.admin().getUtil()).status()).as("the guard is really blocking").isEqualTo(AccessComparison.Status.BLOCKED);
+      JSONObject claims = new JSONObject().put("groups", List.of("kof-website-analysts", "kof-website-publishers")).put("sub", "100").put("email", "x@example.test");
+      QSession session = new QSession();
+      session.setPermissions(Set.of("other.keep"));
+      new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, session, Map.of("jwtPayloadJsonObject", claims));
+      assertThat(session.getPermissions()).as("blocked + void: floor, host and earlier permissions are all cleared").isEmpty();
+   }
+
 }

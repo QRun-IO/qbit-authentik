@@ -80,6 +80,8 @@ public class AuthentikRefreshingPermissionMapper extends AuthentikGroupPermissio
       }
       catch(Exception failure)
       {
+         LOG.warn("The Authentik session could not be established", logPair("errorType", failure.getClass().getSimpleName()),
+            logPair("causeType", failure.getCause() == null ? "none" : failure.getCause().getClass().getSimpleName()));
          session.setPermissions(new TreeSet<>());
          session.setValue(CLAIMS, null);
          throw (new IllegalStateException("Current Authentik session access could not be established."));
@@ -137,41 +139,30 @@ public class AuthentikRefreshingPermissionMapper extends AuthentikGroupPermissio
          }
 
          ///////////////////////////////////////////////////////////////////////
-         // the mirror's permissions already have every Deny applied; the      //
-         // static and host floors get the same treatment (bootstrap is the    //
-         // only exemption). Without knowledge of the Deny rules, fail closed. //
+         // the one shared rule (SessionPermissionRules): a Deny beats the     //
+         // mirror's stored effective permissions, the floors and the host     //
+         // source; an invalid policy leaves break-glass only; unreadable      //
+         // policies leave only the configured outage fallbacks                //
          ///////////////////////////////////////////////////////////////////////
-         PolicyResult policy = policyResult(instance, access.groups(), sub, access.email());
-         if(policy.isUnavailable())
+         PolicyResult policy = policyResult(instance, access, sub, access.email());
+         SessionPermissionRules.Knowledge knowledge = policy.isUnavailable() ? SessionPermissionRules.Knowledge.UNAVAILABLE
+            : policy.isVoid() ? SessionPermissionRules.Knowledge.VOID : SessionPermissionRules.Knowledge.KNOWN;
+         if(knowledge == SessionPermissionRules.Knowledge.UNAVAILABLE)
          {
-            LOG.warn("The group policies could not be read, so no Deny can be applied to the static and host floors; they are withheld");
-            floor.clear();
-            host.clear();
+            LOG.warn("The mirrored group policies could not be read, so no Deny can be known; only the configured fallbacks are granted");
          }
-         else if(policy.isVoid())
+         else if(knowledge == SessionPermissionRules.Knowledge.VOID)
          {
-            if(enforced)
-            {
-               floor.clear();
-            }
-            else
-            {
-               LOG.error("A user with an invalid policy refreshes while the cut-over guard blocks; today's access is granted without their Deny statements. Fix the policy.", logPair("groups", access.groups()));
-            }
+            LOG.error("A user with an invalid policy refreshes; they get no permissions beyond break-glass. Fix the policy.", logPair("groups", access.groups()));
          }
-         else
-         {
-            floor.removeIf(policy.rules()::denies);
-            host.removeIf(policy.rules()::denies);
-         }
-         Set<String> permissions = new TreeSet<>(bootstrapNames);
-         permissions.addAll(floor);
-         permissions.addAll(enforced ? access.permissions() : host);
+         Set<String> permissions = SessionPermissionRules.compute(knowledge, policy.rules().denialsOnly(), enforced, bootstrapNames, floor, host, access.permissions(), Set.of());
          session.setPermissions(permissions);
          AuthentikTokenScopes.apply(instance, session, claims);
       }
       catch(Exception failure)
       {
+         LOG.warn("The Authentik session access could not be refreshed", logPair("errorType", failure.getClass().getSimpleName()),
+            logPair("causeType", failure.getCause() == null ? "none" : failure.getCause().getClass().getSimpleName()));
          session.setPermissions(new TreeSet<>());
          throw (new QAuthenticationException("Current Authentik session access could not be established."));
       }
@@ -193,14 +184,18 @@ public class AuthentikRefreshingPermissionMapper extends AuthentikGroupPermissio
     ** The typed policy result of the user's groups (for the Deny rules applied to
     ** the floors). A seam: the default reads the live group graph.
     ***************************************************************************/
-   protected PolicyResult policyResult(QInstance instance, Set<String> groupNames, String sub, String email)
+   protected PolicyResult policyResult(QInstance instance, AuthentikMirrorAccess.Access access, String sub, String email)
    {
       try
       {
+         if(access.groupRows() == null)
+         {
+            return (PolicyResult.unreadable());
+         }
          AuthentikRuntime runtime = runtime();
-         GroupGraph       graph   = GroupGraph.fromGroups(readMirrorGroups(), runtime.getConfig().getPolicyFormat(), PolicyCatalog.of(instance));
+         GroupGraph       graph   = GroupGraph.fromGroups(access.groupRows(), runtime.getConfig().getPolicyFormat(), PolicyCatalog.of(instance));
          List<String>     pks     = new ArrayList<>();
-         for(String name : groupNames)
+         for(String name : access.groups())
          {
             GroupGraph.Node node = graph.byName(name);
             if(node == null)
@@ -214,17 +209,9 @@ public class AuthentikRefreshingPermissionMapper extends AuthentikGroupPermissio
       }
       catch(Exception e)
       {
+         LOG.warn("The mirrored group policies could not be read", logPair("errorType", e.getClass().getSimpleName()));
          return (PolicyResult.unreadable());
       }
-   }
-
-   /***************************************************************************
-    ** The mirrored groups (a seam; no Authentik API call, so an API outage does
-    ** not change what a refresh can do).
-    ***************************************************************************/
-   protected List<JSONObject> readMirrorGroups() throws Exception
-   {
-      return (new AuthentikMirrorAccess(runtime().getConfig(), Duration.ofMinutes(15)).readGroups());
    }
 
    /***************************************************************************
