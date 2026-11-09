@@ -33,6 +33,7 @@ import com.kingsrook.qbits.authentik.client.AuthentikRedactor;
 import com.kingsrook.qbits.authentik.policy.PolicyCatalog;
 import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qbits.authentik.policy.PolicyPermissions;
+import com.kingsrook.qbits.authentik.policy.PolicyRules;
 import com.kingsrook.qbits.authentik.security.BootstrapOperators;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
 import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
@@ -122,16 +123,30 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
       String       sub    = claims.optString("sub", "").trim();
       boolean      verified = claims.optBoolean("email_verified", false);
 
-      Set<String> permissions = new TreeSet<>(resolve(qInstance, groups, sub, email, verified));
+      Detailed    detailed    = resolveDetailed(qInstance, groups, sub, email, verified);
+      Set<String> permissions = new TreeSet<>(detailed.floor());
 
       //////////////////////////////////////////////////////////////////////////
       // the policy claim (docs/POLICY-FORMAT.md) carries the same group data //
-      // as the graph read above; the union also covers an unreachable API    //
+      // as the graph read above; the union also covers an unreachable API.   //
+      // A Deny from either source removes the grant from both, and an        //
+      // invalid policy in either voids the user's policy grants.             //
       //////////////////////////////////////////////////////////////////////////
       AuthentikRuntime runtime = runtime();
       PolicyFormat     format  = runtime == null ? PolicyFormat.DEFAULT : runtime.getConfig().getPolicyFormat();
-      permissions.addAll(PolicyPermissions.fromClaims(PolicyPermissions.claimsWithPolicy(context, format), format,
-         qInstance == null ? (runtime == null ? null : runtime.getPolicyCatalog()) : PolicyCatalog.of(qInstance)));
+      PolicyCatalog    catalog = qInstance == null ? (runtime == null ? null : runtime.getPolicyCatalog()) : PolicyCatalog.of(qInstance);
+      PolicyRules      claim   = PolicyPermissions.rulesFromClaims(PolicyPermissions.claimsWithPolicy(context, format), format, catalog);
+      if(claim.isVoid() || detailed.denials().isVoid())
+      {
+         LOG.warn("An invalid policy voids this user's policy grants", logPair("source", claim.isVoid() ? "token claim" : "group graph"));
+      }
+      else
+      {
+         Set<String> fromPolicies = new TreeSet<>(detailed.fromGroups());
+         fromPolicies.addAll(claim.resolve(PolicyPermissions.universe(qInstance == null ? PolicyPermissions.instanceOf(catalog) : qInstance, Set.of())));
+         fromPolicies.removeIf(permission -> claim.denies(permission) || detailed.denials().denies(permission));
+         permissions.addAll(fromPolicies);
+      }
 
       if(runtime != null)
       {
@@ -317,6 +332,35 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
     *******************************************************************************/
    public Set<String> resolve(QInstance qInstance, Collection<String> groupNames, String sub, String email, boolean emailVerified)
    {
+      Detailed detailed = resolveDetailed(qInstance, groupNames, sub, email, emailVerified);
+      Set<String> rs = new TreeSet<>(detailed.floor());
+      rs.addAll(detailed.fromGroups());
+      return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** What resolve() found, kept apart so a Deny and an invalid policy can be
+    ** applied across sources.
+    **
+    ** @param floor      static group permissions and bootstrap identity permissions
+    **                   (host-owned, not subtracted by a policy Deny)
+    ** @param fromGroups the permissions the groups' policies and qqq.io/permissions
+    **                   grant, with Deny already applied; empty when voided
+    ** @param denials    the Deny side of the user's policies (void when any is invalid)
+    *******************************************************************************/
+   private record Detailed(Set<String> floor, Set<String> fromGroups, PolicyRules denials)
+   {
+   }
+
+
+
+   /*******************************************************************************
+    ** Resolve into floor, group-derived grants and denials.
+    *******************************************************************************/
+   private Detailed resolveDetailed(QInstance qInstance, Collection<String> groupNames, String sub, String email, boolean emailVerified)
+   {
       Set<String> rs = new TreeSet<>();
       for(String group : groupNames)
       {
@@ -352,13 +396,13 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
          {
             LOG.info("Group attributes name permissions this app does not have", logPair("unknown", resolution.unknown()));
          }
-         rs.addAll(resolution.sessionPermissions());
+         return (new Detailed(rs, new TreeSet<>(resolution.sessionPermissions()), resolution.denials()));
       }
       catch(Exception e)
       {
          LOG.warn("Authentik groups could not be read at sign-in; granting only the static fallbacks", logPair("error", AuthentikRedactor.redactText(e.getMessage(), runtime == null ? null : runtime.getConfig().getResolvedApiToken())));
       }
-      return (rs);
+      return (new Detailed(rs, new TreeSet<>(), PolicyRules.EMPTY));
    }
 
 

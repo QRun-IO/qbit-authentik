@@ -23,6 +23,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -30,6 +31,7 @@ import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import com.kingsrook.qbits.authentik.AuthentikFeature;
 import com.kingsrook.qbits.authentik.AuthentikQBitConfig;
 import com.kingsrook.qbits.authentik.AuthentikRuntime;
@@ -43,6 +45,9 @@ import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qbits.authentik.policy.PolicyGenerator;
 import com.kingsrook.qbits.authentik.policy.PolicyParseException;
 import com.kingsrook.qbits.authentik.policy.PolicyParser;
+import com.kingsrook.qbits.authentik.policy.PolicyRules;
+import com.kingsrook.qbits.authentik.policy.PolicyTerm;
+import com.kingsrook.qbits.authentik.policy.PolicyUniverse;
 import com.kingsrook.qbits.authentik.policy.PolicyPermissions;
 import com.kingsrook.qbits.authentik.policy.PolicyStore;
 import com.kingsrook.qbits.authentik.security.AuthentikGuard;
@@ -1361,7 +1366,37 @@ public class AuthentikAdmin
             return (plan.refuse("This is the last person who can manage memberships and permissions. Add another administrator first."));
          }
       }
+      String released = checkDenyRelease(node);
+      if(released != null)
+      {
+         return (plan.refuse(released));
+      }
       return (plan.withChange("member of " + node.name(), "not a member"));
+   }
+
+
+
+   /*******************************************************************************
+    ** Removing someone from a group, or a group from a parent, releases every
+    ** permission a Deny in that group (or above it) was withholding, so it is a
+    ** grant: the operator must hold all of them (the subset rule for Deny).
+    ** Conservative: it does not credit a Deny the person keeps through another
+    ** group. Returns the refusal text, or null.
+    *******************************************************************************/
+   String checkDenyRelease(GroupGraph.Node node) throws QException
+   {
+      PolicyUniverse universe = PolicyUniverse.of(resolver().universe().names());
+      Set<String>    withheld = new TreeSet<>();
+      for(GroupGraph.Node held : graph().selfAndAncestors(node.pk()))
+      {
+         withheld.addAll(held.policy().withheld(universe));
+      }
+      Set<String> missing = AuthentikSafety.missing(withheld, operator().permissions());
+      if(missing.isEmpty())
+      {
+         return (null);
+      }
+      return ("A Deny in " + node.name() + " (or above it) withholds permissions you do not hold yourself, so removing it from the person or group would grant them: " + abbreviate(missing));
    }
 
 
@@ -1489,6 +1524,15 @@ public class AuthentikAdmin
 
       if(!new LinkedHashSet<>(newParents).equals(new LinkedHashSet<>(currentParents)))
       {
+         for(String oldParentPk : currentParents)
+         {
+            GroupGraph.Node oldParent = newParents.contains(oldParentPk) ? null : graph().byPk(oldParentPk);
+            String          released  = oldParent == null ? null : checkDenyRelease(oldParent);
+            if(released != null)
+            {
+               return (plan.refuse(released));
+            }
+         }
          GroupGraph.Node current = membersGraph().byPk(node.pk());
          GroupGraph simulated = AuthentikSafety.withNodes(membersGraph(), AuthentikSafety.withParents(current, newParents));
          Set<Integer> before = adminsNow();
@@ -1547,7 +1591,7 @@ public class AuthentikAdmin
       GroupGraph.Node node = membersGraph().byPk(ids.get(0));
       if(group == null || node == null || !node.memberPks().equals(List.of(Integer.valueOf(userPk))) || !node.parentPks().isEmpty()
          || !AuthentikSafety.descendantPks(membersGraph(), node.pk()).isEmpty() || node.ownSuperuser()
-         || !node.policyPermissions().isEmpty() || !node.appAccess().isEmpty() || !node.malformed().isEmpty()
+         || !node.policy().isEmpty() || node.policy().isVoid() || !node.appAccess().isEmpty() || !node.malformed().isEmpty()
          || (group.optJSONArray("roles") != null && !group.getJSONArray("roles").isEmpty()))
       {
          throw (new QUserFacingException("This user's direct-access group was shared or changed outside this editor. Resolve it in Authentik first."));
@@ -1686,27 +1730,44 @@ public class AuthentikAdmin
       Set<String>  extrasNew  = new TreeSet<>(AuthentikSafety.parseList(request.str(EXTRA_PERMISSIONS)));
       extrasNew.removeAll(oldNamed);
 
-      Set<String> newPermissions;
-      JSONObject  canonical;
+      /////////////////////////////////////////////////////////////////////////
+      // everything below compares EFFECTIVE permissions (Allow minus Deny)   //
+      // of the old and new document against one live universe: adding a Deny //
+      // never needs a grant, removing or narrowing a Deny is a grant         //
+      /////////////////////////////////////////////////////////////////////////
+      PolicyUniverse universe = PolicyUniverse.of(resolver().universe().names());
+      PolicyRules    newRules;
+      Set<String>    newNamed;
+      JSONObject     canonical;
       try
       {
          String submitted = request.str(POLICY_DOCUMENT);
-         newPermissions = StringUtils.hasContent(submitted) ? PolicyParser.parseStrict(submitted, format, runtime.getPolicyCatalog()).permissions() : new TreeSet<>();
-         canonical = PolicyGenerator.generate(newPermissions, format, runtime.getPolicyCatalog());
+         if(StringUtils.hasContent(submitted))
+         {
+            PolicyParser.Parsed parsed = PolicyParser.parseForSave(submitted, format, runtime.getPolicyCatalog(), universe);
+            newRules = parsed.rules();
+            newNamed = parsed.named();
+         }
+         else
+         {
+            newRules = PolicyRules.EMPTY;
+            newNamed = Set.of();
+         }
+         canonical = PolicyGenerator.generate(newRules, format, runtime.getPolicyCatalog());
       }
       catch(PolicyParseException e)
       {
          return (plan.refuse("The policy is not valid: " + e.getMessage()));
       }
 
-      Object      stored         = group.optJSONObject("attributes") == null ? null : group.getJSONObject("attributes").opt(format.attribute());
-      Set<String> oldPermissions = new TreeSet<>();
-      String      storedProblem  = null;
+      Object      stored        = group.optJSONObject("attributes") == null ? null : group.getJSONObject("attributes").opt(format.attribute());
+      PolicyRules oldRules      = PolicyRules.EMPTY;
+      String      storedProblem = null;
       if(stored != null && !JSONObject.NULL.equals(stored) && !"".equals(stored))
       {
          try
          {
-            oldPermissions.addAll(PolicyParser.parseStrict(stored, format, runtime.getPolicyCatalog()).permissions());
+            oldRules = PolicyParser.parseStrict(stored, format, runtime.getPolicyCatalog()).rules();
          }
          catch(PolicyParseException e)
          {
@@ -1720,32 +1781,32 @@ public class AuthentikAdmin
          return (plan.refuse("This group was changed (for example in the Authentik admin UI) since you opened it. Review it again."));
       }
 
-      Set<String> added = new TreeSet<>(newPermissions);
-      added.removeAll(oldPermissions);
-      Set<String> removed = new TreeSet<>(oldPermissions);
-      removed.removeAll(newPermissions);
+      Set<String> effectiveNew = newRules.resolve(universe);
+      Set<String> effectiveOld = oldRules.resolve(universe);
+      Set<String> added        = new TreeSet<>(effectiveNew);
+      added.removeAll(effectiveOld);
+      Set<String> removed = new TreeSet<>(effectiveOld);
+      removed.removeAll(effectiveNew);
+      Set<String> released = new TreeSet<>(oldRules.withheld(universe));
+      released.removeAll(newRules.withheld(universe));
 
-      Set<String> unknownNew = runtime.getPolicyCatalog().unknownPermissions(added);
+      Set<String> exactAdded = exactAllowed(newRules);
+      exactAdded.removeAll(exactAllowed(oldRules));
+      exactAdded.removeAll(newNamed);
+      Set<String> unknownNew = runtime.getPolicyCatalog().unknownPermissions(exactAdded);
       if(!unknownNew.isEmpty())
       {
          return (plan.refuse("These are not permissions of this app: " + String.join(", ", unknownNew) + ". Pick them in the editor."));
       }
 
-      boolean fullAccess = newPermissions.contains(PolicyPermissions.FULL_ACCESS);
-      boolean noChange = added.isEmpty() && removed.isEmpty() && storedProblem == null && extrasNew.isEmpty();
+      boolean fullAccess = newRules.hasFullAccess();
+      boolean noChange   = newRules.equals(oldRules) && storedProblem == null && extrasNew.isEmpty();
       if(noChange && !fullAccess)
       {
          return (plan.noChange("Nothing to change."));
       }
-      Set<String> needed = new TreeSet<>(added);
-      if(fullAccess)
-      {
-         needed = resolver().expand(PolicyPermissions.FULL_ACCESS);
-      }
-      else if(oldPermissions.contains(PolicyPermissions.FULL_ACCESS))
-      {
-         needed.removeAll(resolver().expand(PolicyPermissions.FULL_ACCESS));
-      }
+      Set<String> needed = new TreeSet<>(fullAccess ? effectiveNew : added);
+      needed.addAll(released);
       for(String extra : extrasNew)
       {
          needed.addAll(resolver().expand(extra));
@@ -1761,20 +1822,18 @@ public class AuthentikAdmin
          return (plan.noChange("Nothing to change."));
       }
 
-      if(removed.contains(PolicyPermissions.FULL_ACCESS))
+      if(newRules.hasDeny() || !removed.isEmpty() || oldRules.hasFullAccess())
       {
          GroupGraph.Node current = membersGraph().byPk(request.targetKey());
-         GroupGraph simulated = AuthentikSafety.withNodes(membersGraph(), new GroupGraph.Node(current.pk(), current.name(),
-            current.ownSuperuser(), current.parentPks(), current.permissions(), current.appAccess(), current.memberPks(),
-            current.malformed(), List.copyOf(newPermissions)));
+         GroupGraph simulated = AuthentikSafety.withNodes(membersGraph(), AuthentikSafety.withPolicy(current, newRules));
          if(AuthentikSafety.removesLastAdmin(adminsNow(), AuthentikSafety.qualifyingAdmins(simulated,
             new EffectivePermissionResolver(simulated, runtime.getPermissionCatalog()), userFacts())))
          {
-            return (plan.refuse("Removing this policy would leave nobody able to manage memberships and permissions."));
+            return (plan.refuse("Saving this policy would leave nobody able to manage memberships and permissions."));
          }
       }
 
-      plan.withChange(policySummary(oldPermissions), policySummary(newPermissions));
+      plan.withChange(policySummary(oldRules), policySummary(newRules));
       if(request.bool("generated"))
       {
          plan.getNotes().add("Generated from current access: " + PolicyGenerator.toCompact(canonical));
@@ -1789,31 +1848,59 @@ public class AuthentikAdmin
       }
       if(!added.isEmpty())
       {
-         plan.getNotes().add("Adds: " + (added.contains(PolicyPermissions.FULL_ACCESS) ? PolicyPermissions.FULL_ACCESS_LABEL : abbreviate(added)));
+         plan.getNotes().add("Adds: " + (fullAccess && !oldRules.hasFullAccess() ? PolicyPermissions.FULL_ACCESS_LABEL : abbreviate(added)));
       }
       if(!removed.isEmpty())
       {
-         plan.getNotes().add("Removes: " + (removed.contains(PolicyPermissions.FULL_ACCESS) ? PolicyPermissions.FULL_ACCESS_LABEL : abbreviate(removed)));
+         plan.getNotes().add("Removes: " + (oldRules.hasFullAccess() && !fullAccess ? PolicyPermissions.FULL_ACCESS_LABEL : abbreviate(removed)));
+      }
+      List<String> newDenials = new ArrayList<>(newRules.denyLabels());
+      newDenials.removeAll(oldRules.denyLabels());
+      if(!newDenials.isEmpty())
+      {
+         plan.getNotes().add("Denies (wins over every grant, in every group): " + abbreviate(newDenials));
+      }
+      if(!released.isEmpty())
+      {
+         plan.getNotes().add("Stops withholding (members of this group and below can get these from other groups): " + abbreviate(released));
       }
       if(storedProblem != null)
       {
          plan.getNotes().add("The policy stored in Authentik was not valid (" + storedProblem + "); saving replaces it.");
       }
-      Set<String> keptUnknown = runtime.getPolicyCatalog().unknownPermissions(newPermissions);
+      Set<String> keptUnknown = runtime.getPolicyCatalog().unknownPermissions(exactAllowed(newRules).stream().filter(n -> !newNamed.contains(n)).collect(Collectors.toCollection(TreeSet::new)));
       if(!keptUnknown.isEmpty())
       {
          plan.getNotes().add("Kept although this app does not define them: " + abbreviate(keptUnknown));
       }
       JSONArray users = group.optJSONArray("users");
       plan.getNotes().add((users == null ? 0 : users.length()) + " member(s), and the members of groups below it, get the change at their next sign-in or token refresh.");
-      int permissionCount = fullAccess ? resolver().expand(PolicyPermissions.FULL_ACCESS).size() : newPermissions.size();
-      plan.getNotes().add(canonical.getJSONArray("Statement").length() + " statement(s), " + permissionCount + " current permission(s); the document round-trips.");
+      plan.getNotes().add(canonical.getJSONArray("Statement").length() + " statement(s), " + effectiveNew.size() + " current permission(s); the document round-trips.");
 
       if(Boolean.TRUE.equals(config.getPolicyTwoPersonApproval()) && !request.bool("approved"))
       {
          plan.withState(AdminPlan.State.NEEDS_APPROVAL).withMessage("policy changes need a second person");
       }
       return (plan);
+   }
+
+
+
+   /*******************************************************************************
+    ** The exact permission names of the Allow side (prefix and full access
+    ** terms are symbolic and not listed).
+    *******************************************************************************/
+   private static Set<String> exactAllowed(PolicyRules rules)
+   {
+      Set<String> rs = new TreeSet<>();
+      for(PolicyTerm term : rules.allowTerms())
+      {
+         if(term instanceof PolicyTerm.Exact exact)
+         {
+            rs.add(exact.name());
+         }
+      }
+      return (rs);
    }
 
 
@@ -1838,9 +1925,13 @@ public class AuthentikAdmin
          return (request.with("generateProblem", "That group no longer exists."));
       }
       PolicyFormat format    = config.getPolicyFormat();
-      Set<String>  policy    = new TreeSet<>();
       Object       stored    = group.optJSONObject("attributes") == null ? null : group.getJSONObject("attributes").opt(format.attribute());
-      policy.addAll(PolicyParser.parse(stored, format, runtime.getPolicyCatalog()));
+      PolicyRules  existing  = PolicyParser.parse(stored, format, runtime.getPolicyCatalog());
+      if(existing.isVoid())
+      {
+         existing = PolicyRules.EMPTY;
+      }
+      Set<PolicyTerm> policy = new LinkedHashSet<>(existing.allowTerms());
 
       Set<String> expressible = runtime.getPolicyCatalog().permissionNames();
       Set<String> extras      = new TreeSet<>();
@@ -1849,7 +1940,7 @@ public class AuthentikAdmin
       {
          if(expressible.contains(permission))
          {
-            policy.add(permission);
+            policy.add(new PolicyTerm.Exact(permission));
          }
          else if(!resolver().expand(permission).isEmpty())
          {
@@ -1862,7 +1953,7 @@ public class AuthentikAdmin
       }
       try
       {
-         request.with(POLICY_DOCUMENT, PolicyGenerator.toCompact(PolicyGenerator.generate(policy, format, runtime.getPolicyCatalog())));
+         request.with(POLICY_DOCUMENT, PolicyGenerator.toCompact(PolicyGenerator.generate(PolicyRules.of(policy, existing.denyTerms()), format, runtime.getPolicyCatalog())));
       }
       catch(PolicyParseException e)
       {
@@ -2105,13 +2196,19 @@ public class AuthentikAdmin
    /*******************************************************************************
     ** "n permission(s): a, b, ..." for the audit before/after.
     *******************************************************************************/
-   private static String policySummary(Set<String> permissions)
+   private static String policySummary(PolicyRules rules)
    {
-      if(permissions.contains(PolicyPermissions.FULL_ACCESS))
+      if(rules.isEmpty())
       {
-         return (PolicyPermissions.FULL_ACCESS_LABEL);
+         return ("no policy");
       }
-      return (permissions.isEmpty() ? "no policy" : permissions.size() + " permission(s): " + abbreviate(permissions));
+      String deny = rules.hasDeny() ? "; Deny: " + abbreviate(rules.denyLabels()) : "";
+      if(rules.hasFullAccess())
+      {
+         return (PolicyPermissions.FULL_ACCESS_LABEL + deny);
+      }
+      List<String> allow = rules.allowLabels();
+      return ((allow.isEmpty() ? "no grants" : allow.size() + " permission(s): " + abbreviate(allow)) + deny);
    }
 
 
@@ -2119,7 +2216,7 @@ public class AuthentikAdmin
    /*******************************************************************************
     ** The first 12 names, then "and n more".
     *******************************************************************************/
-   private static String abbreviate(Set<String> names)
+   private static String abbreviate(Collection<String> names)
    {
       List<String> list = new ArrayList<>(names);
       if(list.size() <= 12)
@@ -2726,13 +2823,13 @@ public class AuthentikAdmin
    {
       AdminRequest request = plan.getRequest();
       PolicyFormat format  = config.getPolicyFormat();
-      Set<String>  permissions;
+      PolicyRules  rules;
       JSONObject   canonical;
       try
       {
          String submitted = request.str(POLICY_DOCUMENT);
-         permissions = StringUtils.hasContent(submitted) ? PolicyParser.parseStrict(submitted, format, runtime.getPolicyCatalog()).permissions() : new TreeSet<>();
-         canonical = PolicyGenerator.generate(permissions, format, runtime.getPolicyCatalog());
+         rules = StringUtils.hasContent(submitted) ? PolicyParser.parseStrict(submitted, format, runtime.getPolicyCatalog()).rules() : PolicyRules.EMPTY;
+         canonical = PolicyGenerator.generate(rules, format, runtime.getPolicyCatalog());
       }
       catch(PolicyParseException e)
       {
@@ -2754,7 +2851,7 @@ public class AuthentikAdmin
          named.addAll(extras);
          putList(attributes, AuthentikJson.ATTR_PERMISSIONS, new ArrayList<>(named));
       }
-      if(permissions.isEmpty())
+      if(rules.isEmpty())
       {
          attributes.remove(format.attribute());
       }
@@ -2766,16 +2863,16 @@ public class AuthentikAdmin
 
       try
       {
-         int permissionCount = permissions.contains(PolicyPermissions.FULL_ACCESS) ? resolver().expand(PolicyPermissions.FULL_ACCESS).size() : permissions.size();
+         int permissionCount = rules.resolve(resolver().universe()).size();
          PolicyStore.save(config, request.targetKey(), fresh.optString("name"), canonical, permissionCount, guard.operatorEmail(),
-            permissions.isEmpty() ? null : PolicyStore.fingerprint(compact, format, runtime.getPolicyCatalog()));
+            rules.isEmpty() ? null : PolicyStore.fingerprint(compact, format, runtime.getPolicyCatalog()));
       }
       catch(Exception e)
       {
          LOG.warn("The policy was saved to Authentik but its QQQ record could not be written", logPair("group", request.targetKey()), logPair("error", e.getMessage()));
          return ("Policy saved to Authentik, but its QQQ record could not be written: " + e.getMessage());
       }
-      return (permissions.isEmpty() ? "Policy removed from the group in Authentik." : "Policy saved to Authentik.");
+      return (rules.isEmpty() ? "Policy removed from the group in Authentik." : "Policy saved to Authentik.");
    }
 
 

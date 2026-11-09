@@ -36,8 +36,8 @@ public record PolicyFormat(String spec, String version, String attribute, String
    /** Default PolicySpec. */
    public static final String DEFAULT_SPEC = "qqq-iam";
 
-   /** Default (and only) PolicyVersion of this qbit's format. */
-   public static final String DEFAULT_VERSION = "1.0.0";
+   /** Default PolicyVersion of this qbit's format (1.1.0: Deny, prefix resources, named permissions). */
+   public static final String DEFAULT_VERSION = "1.1.0";
 
    /** Default group attribute. */
    public static final String DEFAULT_ATTRIBUTE = "qqq.io/policy";

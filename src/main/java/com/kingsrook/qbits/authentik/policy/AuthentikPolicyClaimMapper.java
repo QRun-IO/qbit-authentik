@@ -119,7 +119,7 @@ public class AuthentikPolicyClaimMapper implements QAuthenticationModuleCustomiz
    protected void applySecurityKeys(QSession qSession, JSONObject claims)
    {
       ////////////////////////////////////////////////////////
-      // no record locks in policy format 1.0.0 (by design) //
+      // no record locks in policy format 1.1.0 (by design) //
       ////////////////////////////////////////////////////////
    }
 }

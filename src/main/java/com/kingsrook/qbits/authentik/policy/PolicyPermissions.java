@@ -19,11 +19,13 @@ package com.kingsrook.qbits.authentik.policy;
 
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
-import com.kingsrook.qqq.backend.core.actions.permissions.PermissionsHelper;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import org.json.JSONObject;
@@ -37,6 +39,8 @@ public final class PolicyPermissions
 {
    /** Internal parse marker, never a session permission or persisted permission list. */
    public static final String FULL_ACCESS = "<full-access>";
+
+   private static final List<Function<QInstance, Collection<String>>> REGISTERED_HOST_PERMISSIONS = new CopyOnWriteArrayList<>();
 
    /** Operator-facing description of the wildcard statement. */
    public static final String FULL_ACCESS_LABEL = "Full access (all current and future resources)";
@@ -70,18 +74,56 @@ public final class PolicyPermissions
 
 
    /*******************************************************************************
-    ** Read a policy claim with the catalog of registered table features.
+    ** Read a policy claim with the catalog of registered table features:
+    ** Allow expansions minus Deny coverage, expanded against the live instance
+    ** now. None when the claim is missing or invalid (fail closed).
     *******************************************************************************/
    public static Set<String> fromClaims(JSONObject claims, PolicyFormat format, PolicyCatalog catalog)
+   {
+      PolicyRules rules = rulesFromClaims(claims, format, catalog);
+      if(rules.isVoid() || rules.isEmpty())
+      {
+         return (Collections.emptySet());
+      }
+      return (rules.resolve(universe(instanceOf(catalog), Set.of())));
+   }
+
+
+
+   /*******************************************************************************
+    ** The typed rules of the policy claim: empty when the claim is missing,
+    ** void when it is invalid. The mapper uses these to apply Deny to every
+    ** source of a session, not only to the claim.
+    *******************************************************************************/
+   public static PolicyRules rulesFromClaims(JSONObject claims, PolicyFormat format, PolicyCatalog catalog)
    {
       PolicyFormat f = format == null ? PolicyFormat.DEFAULT : format;
       if(claims == null || !claims.has(f.claim()))
       {
-         return (Collections.emptySet());
+         return (PolicyRules.EMPTY);
       }
-      Set<String> parsed = PolicyParser.parse(claims.opt(f.claim()), f, catalog);
-      return (parsed.contains(FULL_ACCESS)
-         ? allPermissions(catalog == null ? QContext.getQInstance() : catalog.getQInstance(), Set.of()) : parsed);
+      return (PolicyParser.parse(claims.opt(f.claim()), f, catalog));
+   }
+
+
+
+   /*******************************************************************************
+    ** The instance a catalog was built from, else the current QContext's.
+    *******************************************************************************/
+   public static QInstance instanceOf(PolicyCatalog catalog)
+   {
+      return (catalog == null || catalog.getQInstance() == null ? QContext.getQInstance() : catalog.getQInstance());
+   }
+
+
+
+   /*******************************************************************************
+    ** The live universe of an instance (allPermissions, evaluated when a
+    ** symbolic term needs it, never cached).
+    *******************************************************************************/
+   public static PolicyUniverse universe(QInstance qInstance, Collection<String> additional)
+   {
+      return (() -> allPermissions(qInstance, additional));
    }
 
 
@@ -100,9 +142,14 @@ public final class PolicyPermissions
       }
       if(qInstance != null)
       {
-         PermissionsHelper.getAllAvailablePermissions(qInstance).forEach(permission -> permissions.add(permission.getName()));
-         permissions.addAll(PolicyCatalog.of(qInstance).permissionNames());
+         PolicyCatalog catalog = PolicyCatalog.of(qInstance);
+         permissions.addAll(catalog.availableNames());
+         permissions.addAll(catalog.permissionNames());
          permissions.addAll(hostPermissions(qInstance));
+      }
+      else
+      {
+         permissions.addAll(registeredHostPermissions(null));
       }
       for(IdentityPermission permission : IdentityPermission.values())
       {
@@ -120,20 +167,73 @@ public final class PolicyPermissions
     *******************************************************************************/
    static Set<String> hostPermissions(QInstance qInstance)
    {
-      Set<String> rs = new TreeSet<>();
+      Set<String> rs = registeredHostPermissions(qInstance);
       for(com.kingsrook.qbits.authentik.AuthentikRuntime runtime : com.kingsrook.qbits.authentik.AuthentikRuntime.all())
       {
          com.kingsrook.qbits.authentik.AuthentikQBitConfig config = runtime.getConfig();
          if(config.getFullAccessHostPermissions() != null && config.getApiBackendName() != null && qInstance.getBackend(config.getApiBackendName()) != null)
          {
-            java.util.Collection<String> names = config.getFullAccessHostPermissions().apply(qInstance);
-            if(names != null)
-            {
-               names.stream().filter(n -> n != null && !n.isBlank()).forEach(rs::add);
-            }
+            addNames(rs, config.getFullAccessHostPermissions().apply(qInstance));
          }
       }
       return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** The names of every registered host-name function (no runtime needed).
+    *******************************************************************************/
+   private static Set<String> registeredHostPermissions(QInstance qInstance)
+   {
+      Set<String> rs = new TreeSet<>();
+      for(Function<QInstance, Collection<String>> supplier : REGISTERED_HOST_PERMISSIONS)
+      {
+         addNames(rs, supplier.apply(qInstance));
+      }
+      return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** Register a host's permission names (custom checkers, named permissions such
+    ** as cdn.purge) for the policy universe WITHOUT any Authentik runtime, so a
+    ** host that runs only the policy mapper (user management off) keeps its
+    ** names. The function runs at every expansion, so names added later are
+    ** covered. Registering the same function twice has no extra effect.
+    ** Names declared through AuthentikQBitConfig.withFullAccessHostPermissions
+    ** still apply, and the two are unioned.
+    *******************************************************************************/
+   public static void registerHostPermissions(Function<QInstance, Collection<String>> supplier)
+   {
+      if(supplier != null && !REGISTERED_HOST_PERMISSIONS.contains(supplier))
+      {
+         REGISTERED_HOST_PERMISSIONS.add(supplier);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Forget every registered host-name function (tests, hot reload).
+    *******************************************************************************/
+   public static void clearRegisteredHostPermissions()
+   {
+      REGISTERED_HOST_PERMISSIONS.clear();
+   }
+
+
+
+   /*******************************************************************************
+    ** Add non-blank names.
+    *******************************************************************************/
+   private static void addNames(Set<String> target, Collection<String> names)
+   {
+      if(names != null)
+      {
+         names.stream().filter(n -> n != null && !n.isBlank()).forEach(target::add);
+      }
    }
 
 
