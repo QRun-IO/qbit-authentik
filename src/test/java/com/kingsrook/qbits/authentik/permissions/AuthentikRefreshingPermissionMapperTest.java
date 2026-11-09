@@ -205,6 +205,60 @@ class AuthentikRefreshingPermissionMapperTest
          new AuthentikMirrorAccess.Access(groups, permissions, Instant.now(), "current@example.test")));
    }
 
+      /*******************************************************************************
+    ** The static and host floors are subject to a Deny (bootstrap is the only
+    ** exemption); an invalid policy clears them while enforced; unreadable
+    ** policies withhold them.
+    *******************************************************************************/
+   @Test
+   void denyAppliesToStaticAndHostFloors() throws Exception
+   {
+      var config = AuthentikTestSupport.unitConfig().withHostPermissionSource((email, groups) -> Set.of("host.today.hasAccess", "host.denied.hasAccess"));
+      QInstance instance = AuthentikTestSupport.produce(config);
+      QSession session = new QSession();
+      QContext.init(instance, session);
+      CurrentMapper mapper = new CurrentMapper();
+      mapper.withGroupPermissions("Readers", List.of("static.keep.hasAccess", "static.denied.hasAccess"));
+      mapper.current = ready(Set.of("Readers"), Set.of("mirror.hasAccess"));
+      var deny = com.kingsrook.qbits.authentik.policy.PolicyRules.of(Set.of(), Set.of(
+         new com.kingsrook.qbits.authentik.policy.PolicyTerm.Exact("static.denied.hasAccess"), new com.kingsrook.qbits.authentik.policy.PolicyTerm.Exact("host.denied.hasAccess")));
+      mapper.policy = new com.kingsrook.qbits.authentik.policy.PolicyResult(deny, Set.of());
+
+      mapper.active = true;
+      mapper.customizeSession(instance, session, Map.of(AuthentikGroupPermissionMapper.CLAIMS_CONTEXT_KEY, claims().put("groups", List.of("Readers"))));
+      assertThat(session.getPermissions()).containsExactlyInAnyOrder("static.keep.hasAccess", "mirror.hasAccess");
+
+      mapper.active = false;
+      mapper.refresh(instance, session);
+      assertThat(session.getPermissions()).as("blocked: today's host access minus the Deny").containsExactlyInAnyOrder("static.keep.hasAccess", "host.today.hasAccess");
+
+      mapper.active = true;
+      mapper.policy = new com.kingsrook.qbits.authentik.policy.PolicyResult(com.kingsrook.qbits.authentik.policy.PolicyRules.voided("bad"), Set.of());
+      mapper.refresh(instance, session);
+      assertThat(session.getPermissions()).as("void: nothing, not even the mirror's stored grants").isEmpty();
+
+      mapper.active = false;
+      mapper.refresh(instance, session);
+      assertThat(session.getPermissions()).as("void while blocked: still nothing, host source included").isEmpty();
+
+      mapper.policy = com.kingsrook.qbits.authentik.policy.PolicyResult.unreadable();
+      mapper.active = true;
+      mapper.refresh(instance, session);
+      assertThat(session.getPermissions()).as("unreadable: only the configured outage fallbacks").containsExactlyInAnyOrder("static.keep.hasAccess", "static.denied.hasAccess");
+      mapper.active = false;
+      mapper.refresh(instance, session);
+      assertThat(session.getPermissions()).as("unreadable while blocked: host source still withheld").containsExactlyInAnyOrder("static.keep.hasAccess", "static.denied.hasAccess");
+
+      mapper.policy = new com.kingsrook.qbits.authentik.policy.PolicyResult(com.kingsrook.qbits.authentik.policy.PolicyRules.of(Set.of(), Set.of(
+         new com.kingsrook.qbits.authentik.policy.PolicyTerm.Exact("mirror.hasAccess"))), Set.of());
+      mapper.active = true;
+      mapper.refresh(instance, session);
+      assertThat(session.getPermissions()).as("a Deny beats the mirror's stored grant").doesNotContain("mirror.hasAccess");
+   }
+
+
+
+
    /***************************************************************************
     ** Only storage and cut-over are isolated; grant replacement is production code.
     ***************************************************************************/
@@ -217,6 +271,14 @@ class AuthentikRefreshingPermissionMapperTest
       /***********************************************************************
        ** Reader runs as the system and receives the signed immutable identity.
        ***********************************************************************/
+      @Override
+      protected com.kingsrook.qbits.authentik.policy.PolicyResult policyResult(QInstance instance, AuthentikMirrorAccess.Access access, String sub, String email)
+      {
+         return (policy);
+      }
+
+      private com.kingsrook.qbits.authentik.policy.PolicyResult policy = new com.kingsrook.qbits.authentik.policy.PolicyResult(com.kingsrook.qbits.authentik.policy.PolicyRules.EMPTY, Set.of());
+
       @Override
       protected AuthentikMirrorAccess.Result readCurrent(AuthentikSessionIdentity identity)
       {

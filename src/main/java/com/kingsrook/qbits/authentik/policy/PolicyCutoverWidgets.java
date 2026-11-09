@@ -142,7 +142,7 @@ public final class PolicyCutoverWidgets
          for(AccessComparison.Row row : rows)
          {
             Map<String, Object> map = new LinkedHashMap<>();
-            map.put("user", escape(row.username()) + (row.guarded() ? " (guarded)" : ""));
+            map.put("user", escape(row.username()) + (row.guarded() ? " (guarded)" : "") + (row.voided() ? " (INVALID POLICY: access voided)" : ""));
             map.put("groups", escape(String.join(", ", row.groups())));
             map.put("added", row.added().isEmpty() ? "-" : escape(String.join(", ", row.added())));
             map.put("removed", row.removed().isEmpty() ? "-" : escape(String.join(", ", row.removed())));
@@ -160,7 +160,10 @@ public final class PolicyCutoverWidgets
             new TableData.Column("html", "Removed", "removed", "28%", "left"),
             new TableData.Column("default", "Unchanged", "unchanged", "10%", "right"));
          List<AccessComparison.Row> failures = AccessComparison.guardFailures(rows);
-         String summary = rows.size() + " active people; " + removedPeople + " would lose permissions; guard "
+         long voidedPeople = rows.stream().filter(AccessComparison.Row::voided).count();
+         String summary = rows.size() + " active people; " + removedPeople + " would lose permissions"
+            + (voidedPeople == 0 ? "" : " (" + voidedPeople + " because an invalid policy voids their access)")
+            + "; names a Deny takes away are not counted as lost; guard "
             + (runtime.getConfig().getCutoverGuardGroups().isEmpty() ? "not configured" : failures.isEmpty() ? "passes" : "FAILS for " + failures.size())
             + (runtime.getConfig().getHostPermissionSource() == null ? ". No host permission source is configured, so today's access is shown as empty." : ".");
          TableData table = new TableData("Compare Access (today vs policies)", columns, data)

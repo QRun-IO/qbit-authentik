@@ -1165,6 +1165,7 @@ class AuthentikMirrorSqlTest
       assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
       String identity = "ec5b2c2c-68df-4cd5-972f-1e099728fe0b";
       sql("UPDATE authentik_user_mirror SET uuid = '" + identity + "', effective_permissions = '[\"documents.read\"]', group_names = '[\"Readers\"]'");
+      insertGroup("g-readers", "Readers", "{}");
       QInstance instance = QContext.getQInstance();
       try(var issuer = new SignedOAuthTestIssuer())
       {
@@ -2109,4 +2110,115 @@ class AuthentikMirrorSqlTest
       assertThat(count("authentik_session_binding")).isEqualTo(1);
       assertThat(new AuthentikSessionBindings(config).find(cookie)).isNotNull();
    }
+
+
+   /***************************************************************************
+    ** A mirrored group row stamped with the checkpoint's refresh time.
+    ***************************************************************************/
+   private void insertGroup(String pk, String name, String attributesJson) throws Exception
+   {
+      sql("INSERT INTO authentik_group_mirror (pk, name, parent_pks, attributes, member_count, is_superuser, refreshed_at) VALUES ('" + pk + "', '" + name
+         + "', '[]', '" + attributesJson.replace("'", "''") + "', 0, FALSE, (SELECT refreshed_at FROM authentik_user_mirror))");
+   }
+
+   /***************************************************************************
+    ** A policy document that denies these permission names.
+    ***************************************************************************/
+   private static String denyDocument(String... names)
+   {
+      return (new org.json.JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.1.0").put("Statement", new org.json.JSONArray().put(
+         new org.json.JSONObject().put("Effect", "Deny").put("Permission", new org.json.JSONArray(List.of(names))))).toString());
+   }
+
+   /***************************************************************************
+    ** The DEFAULT mirror path (no seam overridden): the Deny rules come from the
+    ** mirrored group rows read on the same connection as the user row, and beat
+    ** the mirror's stored effective permissions, the static floor and the host
+    ** source. Also with a custom policy attribute; a void document, a missing
+    ** group, an unusable group snapshot and truncation.
+    ***************************************************************************/
+   @Test
+   void defaultMirrorPathAppliesDenyVoidAndRefusesUnusableSnapshots() throws Exception
+   {
+      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      String identity = "ec5b2c2c-68df-4cd5-972f-1e099728fe0b";
+      sql("UPDATE authentik_user_mirror SET uuid = '" + identity + "', effective_permissions = '[\"documents.read\",\"other.keep\"]', group_names = '[\"Readers\"]'");
+      config.withStaticGroupPermissions(java.util.Map.of("Readers", List.of("static.keep", "static.denied")))
+         .withHostPermissionSource((email, groups) -> java.util.Set.of("host.denied"));
+      QInstance instance = QContext.getQInstance();
+      try(var issuer = new SignedOAuthTestIssuer())
+      {
+         configureOAuth(instance, issuer.issuer());
+         var context = java.util.Map.of("accessToken", issuer.token(identity));
+         var module = new com.kingsrook.qbits.authentik.permissions.AuthentikRefreshingOAuth2Module();
+         String denied = denyDocument("documents.read", "static.denied", "host.denied");
+
+         ////////////////////////////////// no Deny visible: the mirror's grants apply
+         insertGroup("g-readers", "Readers", "{}");
+         assertThat(module.createSession(instance, context).getPermissions()).containsExactlyInAnyOrder("documents.read", "other.keep", "static.keep", "static.denied");
+
+         ////////////////////////////////// a Deny in the default policy attribute
+         sql("UPDATE authentik_group_mirror SET attributes = '" + new org.json.JSONObject().put("qqq.io/policy", denied) + "'");
+         assertThat(module.createSession(instance, context).getPermissions()).as("Deny beats mirror, static floor and host")
+            .containsExactlyInAnyOrder("other.keep", "static.keep");
+
+         ////////////////////////////////// an invalid document voids the user
+         sql("UPDATE authentik_group_mirror SET attributes = '" + new org.json.JSONObject().put("qqq.io/policy", "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\"}") + "'");
+         assertThat(module.createSession(instance, context).getPermissions()).as("void: no stored grants, no floors").isEmpty();
+
+         ////////////////////////////////// a group of the user missing from the mirror voids the user
+         sql("DELETE FROM authentik_group_mirror");
+         assertThat(module.createSession(instance, context).getPermissions()).isEmpty();
+
+         ////////////////////////////////// a group snapshot from another checkpoint is unusable
+         insertGroup("g-readers", "Readers", "{}");
+         sql("UPDATE authentik_group_mirror SET refreshed_at = TIMESTAMP '2001-01-01 00:00:00'");
+         assertThatThrownBy(() -> module.createSession(instance, context)).isInstanceOf(com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException.class)
+            .hasMessageContaining("Failed to create session");
+
+         ////////////////////////////////// truncation is refused, never silently cut
+         sql("UPDATE authentik_group_mirror SET refreshed_at = (SELECT refreshed_at FROM authentik_user_mirror)");
+         insertGroup("g-two", "Two", "{}");
+         int before = AuthentikMirrorAccess.maxGroups;
+         try
+         {
+            AuthentikMirrorAccess.maxGroups = 1;
+            assertThatThrownBy(() -> module.createSession(instance, context)).isInstanceOf(com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException.class)
+               .hasMessageContaining("Failed to create session");
+         }
+         finally
+         {
+            AuthentikMirrorAccess.maxGroups = before;
+         }
+         assertThat(module.createSession(instance, context).getPermissions()).contains("other.keep");
+      }
+   }
+
+
+
+   /***************************************************************************
+    ** The same default path with a CUSTOM policy attribute configured from the
+    ** start (the mirror's scope fingerprint depends on it).
+    ***************************************************************************/
+   @Test
+   void defaultMirrorPathHonoursACustomPolicyAttribute() throws Exception
+   {
+      config.withPolicyAttribute("myapp/policy");
+      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      String identity = "ec5b2c2c-68df-4cd5-972f-1e099728fe0b";
+      sql("UPDATE authentik_user_mirror SET uuid = '" + identity + "', effective_permissions = '[\"documents.read\",\"other.keep\"]', group_names = '[\"Readers\"]'");
+      QInstance instance = QContext.getQInstance();
+      try(var issuer = new SignedOAuthTestIssuer())
+      {
+         configureOAuth(instance, issuer.issuer());
+         var context = java.util.Map.of("accessToken", issuer.token(identity));
+         var module = new com.kingsrook.qbits.authentik.permissions.AuthentikRefreshingOAuth2Module();
+         insertGroup("g-readers", "Readers", new org.json.JSONObject().put("myapp/policy", denyDocument("documents.read")).toString());
+         assertThat(module.createSession(instance, context).getPermissions()).containsExactly("other.keep");
+         sql("UPDATE authentik_group_mirror SET attributes = '" + new org.json.JSONObject().put("qqq.io/policy", denyDocument("documents.read")) + "'");
+         assertThat(module.createSession(instance, context).getPermissions()).as("the default attribute is not the configured one: no Deny is seen")
+            .containsExactlyInAnyOrder("documents.read", "other.keep");
+      }
+   }
+
 }

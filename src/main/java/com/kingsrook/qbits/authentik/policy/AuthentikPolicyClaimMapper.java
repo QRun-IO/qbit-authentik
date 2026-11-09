@@ -98,12 +98,12 @@ public class AuthentikPolicyClaimMapper implements QAuthenticationModuleCustomiz
          return;
       }
 
-      Set<String> permissions = new TreeSet<>(PolicyPermissions.fromClaims(claims, format, qInstance == null ? null : PolicyCatalog.of(qInstance)));
-      if(qSession.getPermissions() != null)
-      {
-         permissions.addAll(qSession.getPermissions());
-      }
-      qSession.setPermissions(permissions);
+      ///////////////////////////////////////////////////////////////////////////
+      // the session's existing permissions go through the same rules: a Deny   //
+      // removes them too, and an invalid policy voids them                     //
+      ///////////////////////////////////////////////////////////////////////////
+      PolicyResult result = PolicyPermissions.resultFromClaims(claims, format, qInstance == null ? null : PolicyCatalog.of(qInstance));
+      qSession.setPermissions(result.apply(qSession.getPermissions()));
       com.kingsrook.qbits.authentik.security.AuthentikTokenScopes.apply(qInstance, qSession, any);
       com.kingsrook.qbits.authentik.security.AuthentikTokenScopes.apply(qInstance, qSession,
          context == null ? null : PolicyPermissions.asClaims(context.get(PolicyPermissions.ACCESS_TOKEN_CONTEXT_KEY)));
@@ -119,7 +119,7 @@ public class AuthentikPolicyClaimMapper implements QAuthenticationModuleCustomiz
    protected void applySecurityKeys(QSession qSession, JSONObject claims)
    {
       ////////////////////////////////////////////////////////
-      // no record locks in policy format 1.0.0 (by design) //
+      // no record locks in policy format 1.1.0 (by design) //
       ////////////////////////////////////////////////////////
    }
 }

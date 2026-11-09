@@ -31,6 +31,7 @@ import com.kingsrook.qbits.authentik.policy.PolicyCatalog;
 import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qbits.authentik.policy.PolicyParseException;
 import com.kingsrook.qbits.authentik.policy.PolicyParser;
+import com.kingsrook.qbits.authentik.policy.PolicyRules;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -47,14 +48,14 @@ public class GroupGraph
     ** One group.
     *******************************************************************************/
    public record Node(String pk, String name, boolean ownSuperuser, List<String> parentPks, List<String> permissions, List<String> appAccess, List<Integer> memberPks, List<String> malformed,
-                      List<String> policyPermissions)
+                      PolicyRules policy)
    {
       /*******************************************************************************
        ** A group without a policy document.
        *******************************************************************************/
       public Node(String pk, String name, boolean ownSuperuser, List<String> parentPks, List<String> permissions, List<String> appAccess, List<Integer> memberPks, List<String> malformed)
       {
-         this(pk, name, ownSuperuser, parentPks, permissions, appAccess, memberPks, malformed, List.of());
+         this(pk, name, ownSuperuser, parentPks, permissions, appAccess, memberPks, malformed, PolicyRules.EMPTY);
       }
    }
 
@@ -82,7 +83,10 @@ public class GroupGraph
    /*******************************************************************************
     ** Build from Authentik group objects, reading each group's policy document
     ** (docs/POLICY-FORMAT.md) from the format's attribute. A document that does
-    ** not parse grants nothing and is listed in the node's malformed entries.
+    ** not parse is listed in the node's malformed entries and its rules are VOID:
+    ** the void spreads to every user who has the group, direct or inherited
+    ** (see EffectivePermissionResolver), because dropping only the bad group
+    ** could drop a Deny while other groups' Allow statements survive.
     *******************************************************************************/
    public static GroupGraph fromGroups(Collection<JSONObject> groups, PolicyFormat format)
    {
@@ -106,7 +110,7 @@ public class GroupGraph
             graph.userAccessOwners.put(group.getString("pk"), attributes.optString(USER_ACCESS_ATTRIBUTE));
          }
          List<String> malformed  = malformed(attributes);
-         List<String> policy     = policyPermissions(attributes, f, malformed, catalog);
+         PolicyRules  policy     = policyRules(attributes, f, malformed, catalog);
          graph.add(new Node(
             group.getString("pk"),
             group.optString("name", ""),
@@ -320,24 +324,24 @@ public class GroupGraph
 
 
    /*******************************************************************************
-    ** The permissions of a group's policy document; none (and a malformed entry)
-    ** when it does not parse.
+    ** The typed rules of a group's policy document: empty without one, void
+    ** (and a malformed entry) when it does not parse.
     *******************************************************************************/
-   private static List<String> policyPermissions(JSONObject attributes, PolicyFormat format, List<String> malformed, PolicyCatalog catalog)
+   private static PolicyRules policyRules(JSONObject attributes, PolicyFormat format, List<String> malformed, PolicyCatalog catalog)
    {
       Object document = attributes == null ? null : attributes.opt(format.attribute());
       if(document == null || JSONObject.NULL.equals(document) || "".equals(document))
       {
-         return (List.of());
+         return (PolicyRules.EMPTY);
       }
       try
       {
-         return (List.copyOf(PolicyParser.parseStrict(document, format, catalog).permissions()));
+         return (PolicyParser.parseStrict(document, format, catalog).rules());
       }
       catch(PolicyParseException e)
       {
          malformed.add(format.attribute() + ": " + e.getMessage());
-         return (List.of());
+         return (PolicyRules.voided(e.getMessage()));
       }
    }
 

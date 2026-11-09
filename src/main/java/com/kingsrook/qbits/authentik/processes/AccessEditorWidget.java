@@ -131,7 +131,16 @@ public final class AccessEditorWidget
                node.permissions().forEach(value -> selected.add(Map.of("id", value, "label", value)));
                var inherited = new EffectivePermissionResolver(graph, runtime.getPermissionCatalog()).resolveGroups(node.parentPks());
                item.put("inherited", inherited.grantedBy());
-               item.put("policyPermissions", node.policyPermissions());
+               ///////////////////////////////////////////////////////////////////////
+               // the group's own policy, resolved (Allow minus Deny) for display;  //
+               // the Deny terms and the void state travel separately so the UI     //
+               // never shows a denied permission as granted                        //
+               ///////////////////////////////////////////////////////////////////////
+               EffectivePermissionResolver own = new EffectivePermissionResolver(graph, runtime.getPermissionCatalog());
+               item.put("policyPermissions", node.policy().resolve(own.universe()).stream().sorted().toList());
+               item.put("policyFullAccess", node.policy().hasFullAccess());
+               item.put("policyDeny", node.policy().denyLabels());
+               item.put("policyInvalid", node.policy().isVoid());
             }
             if(userAccess)
             {

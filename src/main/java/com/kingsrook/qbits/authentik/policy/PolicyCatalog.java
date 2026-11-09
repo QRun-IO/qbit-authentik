@@ -38,6 +38,8 @@ import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.MetaDataWithPermissionRules;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.PermissionLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRules;
+import com.kingsrook.qqq.backend.core.model.metadata.permissions.TableFeaturePermission;
+import com.kingsrook.qqq.backend.core.model.metadata.permissions.TableFeaturePermissionsMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QProcessMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.reporting.QReportMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.Capability;
@@ -111,17 +113,44 @@ public final class PolicyCatalog
 
 
 
+   private static final int CACHE_SIZE = 4;
+
+   /**
+    * The last few instances' catalogs, so sign-in does not rebuild one per call. The map holds
+    * strong references (a catalog refers to its instance, so weak keys would never clear), but
+    * it is bounded to CACHE_SIZE entries; clearCache() releases them (tests, hot reload).
+    */
+   private static final Map<QInstance, Cached> CACHE = new LinkedHashMap<>(8, 0.75f, true)
+   {
+      @Override
+      protected boolean removeEldestEntry(Map.Entry<QInstance, Cached> eldest)
+      {
+         return (size() > CACHE_SIZE);
+      }
+   };
+
    private final List<Group>           groups;
    private final Map<String, Resource> byName;
    private final QInstance qInstance;
+   private final Set<String>           availableNames;
+
+
+
+   /*******************************************************************************
+    ** A cached catalog with the metadata fingerprint it was built from.
+    *******************************************************************************/
+   private record Cached(String fingerprint, PolicyCatalog catalog)
+   {
+   }
 
 
 
    /*******************************************************************************
     ** Constructor.
     *******************************************************************************/
-   private PolicyCatalog(List<Group> groups, QInstance qInstance)
+   private PolicyCatalog(List<Group> groups, QInstance qInstance, Set<String> availableNames)
    {
+      this.availableNames = Set.copyOf(availableNames);
       this.qInstance = qInstance;
       this.groups = groups;
       this.byName = new LinkedHashMap<>();
@@ -140,6 +169,86 @@ public final class PolicyCatalog
     ** Build the catalog of an instance.
     *******************************************************************************/
    public static PolicyCatalog of(QInstance qInstance)
+   {
+      String fingerprint = fingerprint(qInstance);
+      synchronized(CACHE)
+      {
+         Cached cached = CACHE.get(qInstance);
+         if(cached != null && cached.fingerprint().equals(fingerprint))
+         {
+            return (cached.catalog());
+         }
+      }
+      PolicyCatalog built = build(qInstance);
+      synchronized(CACHE)
+      {
+         CACHE.put(qInstance, new Cached(fingerprint, built));
+      }
+      return (built);
+   }
+
+
+
+   /*******************************************************************************
+    ** Forget every cached catalog (a host that changes table features in place
+    ** without adding or removing metadata calls this).
+    *******************************************************************************/
+   public static void clearCache()
+   {
+      synchronized(CACHE)
+      {
+         CACHE.clear();
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A cheap digest of what the catalog is built from: object names, table
+    ** permission rules and supplemental (feature) metadata keys. A change in
+    ** any of them rebuilds the catalog on the next use.
+    *******************************************************************************/
+   static String fingerprint(QInstance qInstance)
+   {
+      StringBuilder sb = new StringBuilder();
+      new TreeMap<>(qInstance.getTables()).forEach((name, table) ->
+      {
+         QPermissionRules rules = table.getPermissionRules();
+         sb.append("t:").append(name).append('|')
+            .append(rules == null ? "-" : rules.getLevel() + ":" + rules.getPermissionBaseName() + ":" + rules.getCustomPermissionChecker()).append('|')
+            .append(table.getSupplementalMetaData() == null ? "" : new TreeSet<>(table.getSupplementalMetaData().keySet())).append(';');
+      });
+      new TreeMap<>(qInstance.getProcesses()).forEach((name, process) -> sb.append("p:").append(name).append('|').append(rulesOf(process.getPermissionRules())).append('|').append(process.getIsHidden()).append(';'));
+      new TreeMap<>(qInstance.getApps()).forEach((name, app) -> sb.append("a:").append(name).append('|').append(rulesOf(app.getPermissionRules())).append(';'));
+      new TreeMap<>(qInstance.getReports()).forEach((name, report) -> sb.append("r:").append(name).append('|').append(rulesOf(report.getPermissionRules())).append(';'));
+      new TreeMap<>(qInstance.getWidgets()).forEach((name, widget) -> sb.append("w:").append(name).append('|').append(rulesOf(widget.getPermissionRules())).append(';'));
+      TableFeaturePermissionsMetaData features = TableFeaturePermissionsMetaData.of(qInstance);
+      if(features != null)
+      {
+         for(TableFeaturePermission feature : features.getPermissions())
+         {
+            sb.append("f:").append(feature.getSuffix()).append('|').append(feature.getLabel()).append(';');
+         }
+      }
+      return (sb.toString());
+   }
+
+
+
+   /*******************************************************************************
+    ** A permission rules object as a stable string.
+    *******************************************************************************/
+   private static String rulesOf(QPermissionRules rules)
+   {
+      return (rules == null ? "-" : rules.getLevel() + ":" + rules.getPermissionBaseName() + ":" + rules.getCustomPermissionChecker());
+   }
+
+
+
+   /*******************************************************************************
+    ** Build the catalog of an instance without the cache.
+    *******************************************************************************/
+   public static PolicyCatalog build(QInstance qInstance)
    {
       Collection<AvailablePermission> availablePermissions = PermissionsHelper.getAllAvailablePermissions(qInstance);
       Map<String, String>                     appOfObject = appsOfObjects(qInstance);
@@ -258,7 +367,61 @@ public final class PolicyCatalog
          }
          groups.add(new Group(entry.getKey(), groupLabel, resources));
       }
-      return (new PolicyCatalog(groups, qInstance));
+      Set<String> available = new TreeSet<>();
+      availablePermissions.forEach(permission -> available.add(permission.getName()));
+      return (new PolicyCatalog(groups, qInstance, available));
+   }
+
+
+
+   /*******************************************************************************
+    ** A catalog of a flat set of permission names ({base}.{action}): bases that
+    ** are valid resources become resources, standard actions become actions and
+    ** every other action a feature. The seam for tests and golden vectors; it
+    ** has no instance, so it never expands full access by itself.
+    *******************************************************************************/
+   public static PolicyCatalog ofPermissionNames(Collection<String> names)
+   {
+      return (ofPermissionNames(names, List.of()));
+   }
+
+
+
+   /*******************************************************************************
+    ** As ofPermissionNames, but the host-declared names are in no resource: a
+    ** dotted service name is never a table feature (granted only through the
+    ** Permission key).
+    *******************************************************************************/
+   public static PolicyCatalog ofPermissionNames(Collection<String> names, Collection<String> hostNames)
+   {
+      Map<String, ResourceDraft> drafts = new TreeMap<>();
+      for(String permission : names)
+      {
+         if(hostNames.contains(permission))
+         {
+            continue;
+         }
+         int dot = permission.lastIndexOf('.');
+         if(dot <= 0 || dot == permission.length() - 1)
+         {
+            continue;
+         }
+         String base   = permission.substring(0, dot);
+         String action = permission.substring(dot + 1);
+         if(!PolicyParser.RESOURCE_PATTERN.matcher(base).matches())
+         {
+            continue;
+         }
+         ResourceDraft draft = drafts.computeIfAbsent(base, key -> new ResourceDraft(key, Kind.TABLE));
+         draft.labels.add(base);
+         PolicyAction.fromJsonName(action).ifPresentOrElse(draft.actions::add, () -> draft.features.put(action, new Feature(action, action)));
+      }
+      List<Resource> resources = new ArrayList<>();
+      for(ResourceDraft draft : drafts.values())
+      {
+         resources.add(new Resource(draft.name, String.join(" / ", draft.labels), draft.kind, new ArrayList<>(draft.actions), List.copyOf(draft.features.values()), null));
+      }
+      return (new PolicyCatalog(drafts.isEmpty() ? List.of() : List.of(new Group(null, OTHER, resources)), null, new TreeSet<>(names)));
    }
 
 
@@ -476,7 +639,7 @@ public final class PolicyCatalog
       Set<String> rs    = new TreeSet<>();
       for(String permission : permissions)
       {
-         if(!known.contains(permission) && !PolicyPermissions.FULL_ACCESS.equals(permission))
+         if(!known.contains(permission))
          {
             rs.add(permission);
          }
@@ -493,6 +656,29 @@ public final class PolicyCatalog
    {
       Resource resource = get(resourceName);
       return (resource != null && resource.features().stream().anyMatch(feature -> feature.name().equals(actionName)));
+   }
+
+
+
+   /*******************************************************************************
+    ** The names core reports as available permissions (the catalog source), which
+    ** the universe starts from.
+    *******************************************************************************/
+   public Set<String> availableNames()
+   {
+      return (availableNames);
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether at least one resource whose name starts with the prefix registers
+    ** this feature action (a prefix resource's feature rule).
+    *******************************************************************************/
+   public boolean hasFeatureUnderPrefix(String prefix, String actionName)
+   {
+      return (byName.values().stream().anyMatch(resource -> resource.name().startsWith(prefix)
+         && resource.features().stream().anyMatch(feature -> feature.name().equals(actionName))));
    }
 
 
