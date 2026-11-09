@@ -98,7 +98,7 @@ public record AuthentikMirrorSnapshot(List<QRecord> users, List<QRecord> groups,
          }
          groups.add(new QRecord().withValue("pk", pk).withValue("name", node.name())
             .withValue("parentPks", json(new TreeSet<>(node.parentPks())))
-            .withValue("attributes", redactedAttributes(attributes, config.getPolicyFormat().attribute()))
+            .withValue("attributes", redactedAttributes(attributes, config.getPolicyFormat(), catalog))
             .withValue("memberCount", node.memberPks().size()).withValue("isSuperuser", graph.isSuperuserInherited(pk))
             .withValue("refreshedAt", refreshedAt));
       }
@@ -155,14 +155,30 @@ public record AuthentikMirrorSnapshot(List<QRecord> users, List<QRecord> groups,
    }
 
    /*******************************************************************************
-    ** The mirrored attributes with secret-looking values redacted EXCEPT the policy
+    ** The mirrored attributes with secret-looking values redacted EXCEPT a VALID policy
     ** document, which must survive byte for byte: the mirror is where the refreshing
     ** mapper reads Deny rules, and a redacted Deny would be a lost Deny.
     *******************************************************************************/
-   static String redactedAttributes(JSONObject attributes, String policyAttribute)
+   static String redactedAttributes(JSONObject attributes, com.kingsrook.qbits.authentik.policy.PolicyFormat format, PolicyCatalog catalog)
    {
-      JSONObject rest = new JSONObject(attributes.toString());
+      String     policyAttribute = format.attribute();
+      JSONObject rest   = new JSONObject(attributes.toString());
       Object     policy = rest.has(policyAttribute) ? rest.remove(policyAttribute) : null;
+      if(policy != null)
+      {
+         try
+         {
+            com.kingsrook.qbits.authentik.policy.PolicyParser.parseStrict(policy, format, catalog);
+         }
+         catch(com.kingsrook.qbits.authentik.policy.PolicyParseException e)
+         {
+            ///////////////////////////////////////////////////////////////////
+            // not a valid policy: it is just an attribute, redact it as any   //
+            ///////////////////////////////////////////////////////////////////
+            rest.put(policyAttribute, policy);
+            policy = null;
+         }
+      }
       JSONObject safe = new JSONObject(AuthentikRedactor.redactText(rest.toString(), null));
       if(policy != null)
       {

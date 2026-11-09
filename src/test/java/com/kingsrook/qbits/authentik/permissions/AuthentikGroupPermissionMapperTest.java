@@ -561,4 +561,48 @@ class AuthentikGroupPermissionMapperTest
       assertThat(session.getPermissions()).isEmpty();
    }
 
+
+
+
+
+   /*******************************************************************************
+    ** A token with NO groups claim and no policy claim says nothing about the
+    ** user's groups: unavailable, so earlier permissions are withheld. An empty
+    ** groups array is a real answer (no groups) and keeps them.
+    *******************************************************************************/
+   @Test
+   void absentGroupsClaimIsUnavailableEmptyArrayIsKnown()
+   {
+      Map<String, Object> noGroups = new HashMap<>();
+      noGroups.put(AuthentikGroupPermissionMapper.CLAIMS_CONTEXT_KEY, new JSONObject().put("email", "someone@example.test"));
+      QSession absent = new QSession();
+      absent.setPermissions(Set.of("other.keep"));
+      new AuthentikGroupPermissionMapper().customizeSession(qInstance, absent, noGroups);
+      assertThat(absent.getPermissions()).isEmpty();
+
+      QSession empty = new QSession();
+      empty.setPermissions(Set.of("other.keep"));
+      new AuthentikGroupPermissionMapper().customizeSession(qInstance, empty, context("someone@example.test", new JSONArray()));
+      assertThat(empty.getPermissions()).contains("other.keep");
+   }
+
+
+
+   /*******************************************************************************
+    ** The graph is unreadable but the claim is valid: the claim's Deny still
+    ** removes the static fallback and the session's earlier permissions.
+    *******************************************************************************/
+   @Test
+   void graphUnreadableWithAValidClaimDeniesFloorAndExisting()
+   {
+      FixtureActionUtil.groupGraphBody = "not json";
+      String deny = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"edit\"],\"Resource\":[\"other\"]}]}";
+      Map<String, Object> ctx = context("someone@example.test", new JSONArray().put("g"));
+      ctx.put("idToken", new JSONObject().put("qqq_policy", deny));
+      QSession session = new QSession();
+      session.setPermissions(Set.of("other.edit", "keep.me"));
+      new AuthentikGroupPermissionMapper().withGroupPermissions("g", List.of("static.keep", "other.edit")).customizeSession(qInstance, session, ctx);
+      assertThat(session.getPermissions()).contains("static.keep", "keep.me").doesNotContain("other.edit");
+   }
+
 }

@@ -206,8 +206,25 @@ class AuthentikMirrorSnapshotTest
          Object kept = new org.json.JSONObject(stored).get("qqq.io/policy");
          assertThat(new org.json.JSONObject(kept.toString()).toString()).isEqualTo(new org.json.JSONObject(policy.toString()).toString());
       }
-      assertThat(AuthentikMirrorSnapshot.redactedAttributes(new org.json.JSONObject().put("password", "hunter2").put("qqq.io/policy", stringPolicy), "qqq.io/policy"))
+      assertThat(AuthentikMirrorSnapshot.redactedAttributes(new org.json.JSONObject().put("password", "hunter2").put("qqq.io/policy", stringPolicy), com.kingsrook.qbits.authentik.policy.PolicyFormat.DEFAULT, null))
          .doesNotContain("hunter2").contains("token");
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** Only a VALID policy is restored verbatim; anything else under the policy
+    ** attribute is redacted like any other attribute.
+    *******************************************************************************/
+   @Test
+   void invalidPolicyAttributeIsRedactedLikeAnyOther()
+   {
+      String notAPolicy = "{\"password\":\"hunter2\",\"x\":1}";
+      String stored = AuthentikMirrorSnapshot.redactedAttributes(new org.json.JSONObject().put("qqq.io/policy", new org.json.JSONObject(notAPolicy)),
+         com.kingsrook.qbits.authentik.policy.PolicyFormat.DEFAULT, null);
+      assertThat(stored).doesNotContain("hunter2");
    }
 
 }

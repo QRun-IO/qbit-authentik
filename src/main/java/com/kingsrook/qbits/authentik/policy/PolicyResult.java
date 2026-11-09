@@ -103,7 +103,8 @@ public record PolicyResult(PolicyRules rules, Set<String> granted, boolean unava
     ** The permissions granted here plus the other sources the host supplies,
     ** minus every Deny. Empty when void or unavailable: an invalid or unreadable
     ** policy never lets other sources through unfiltered. The other sources are
-    ** not modified.
+    ** not modified. NOT FOR SIGN-IN ASSEMBLY by this qbit's mappers (they use
+    ** SessionPermissionRules.compute); it is for a host customizer's own sources.
     *******************************************************************************/
    public Set<String> apply(Collection<String> otherSources)
    {

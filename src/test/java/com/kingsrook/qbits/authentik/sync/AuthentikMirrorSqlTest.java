@@ -2173,7 +2173,8 @@ class AuthentikMirrorSqlTest
          ////////////////////////////////// a group snapshot from another checkpoint is unusable
          insertGroup("g-readers", "Readers", "{}");
          sql("UPDATE authentik_group_mirror SET refreshed_at = TIMESTAMP '2001-01-01 00:00:00'");
-         assertThatThrownBy(() -> module.createSession(instance, context)).isInstanceOf(Exception.class);
+         assertThatThrownBy(() -> module.createSession(instance, context)).isInstanceOf(com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException.class)
+            .hasMessageContaining("Failed to create session");
 
          ////////////////////////////////// truncation is refused, never silently cut
          sql("UPDATE authentik_group_mirror SET refreshed_at = (SELECT refreshed_at FROM authentik_user_mirror)");
@@ -2182,7 +2183,8 @@ class AuthentikMirrorSqlTest
          try
          {
             AuthentikMirrorAccess.maxGroups = 1;
-            assertThatThrownBy(() -> module.createSession(instance, context)).isInstanceOf(Exception.class);
+            assertThatThrownBy(() -> module.createSession(instance, context)).isInstanceOf(com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException.class)
+               .hasMessageContaining("Failed to create session");
          }
          finally
          {

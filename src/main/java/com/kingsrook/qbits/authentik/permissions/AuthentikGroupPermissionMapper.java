@@ -130,7 +130,7 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
       JSONObject       withPolicy = PolicyPermissions.claimsWithPolicy(context, format);
       PolicyRules      claim   = PolicyPermissions.rulesFromClaims(withPolicy, format, catalog);
 
-      qSession.setPermissions(compute(qInstance, runtime, groups, sub, email, verified, claim, withPolicy != null, catalog, qSession.getPermissions(), false));
+      qSession.setPermissions(compute(qInstance, runtime, groups, sub, email, verified, claim, withPolicy != null, claims.has("groups"), catalog, qSession.getPermissions(), false));
       com.kingsrook.qbits.authentik.security.AuthentikTokenScopes.apply(qInstance, qSession, claims);
    }
 
@@ -145,14 +145,19 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
     ** bootstrap identity permissions; an unreadable graph with no claim leaves the
     ** configured outage fallbacks.
     **
+    ** @param groupsClaimPresent the token has a groups claim (an empty array counts)
     ** @param forcedVoid the caller already knows a group of the user could not be resolved
     *******************************************************************************/
    private Set<String> compute(QInstance qInstance, AuthentikRuntime runtime, List<String> groups, String sub, String email, boolean verified,
-      PolicyRules claim, boolean claimPresent, PolicyCatalog catalog, Collection<String> sessionPermissions, boolean forcedVoid)
+      PolicyRules claim, boolean claimPresent, boolean groupsClaimPresent, PolicyCatalog catalog, Collection<String> sessionPermissions, boolean forcedVoid)
    {
       Detailed detailed = resolveDetailed(qInstance, groups, sub, email, verified);
       boolean  voided   = forcedVoid || claim.isVoid() || detailed.denials().isVoid();
-      boolean  noPolicyInformation = detailed.unavailable() && !claimPresent;
+      ///////////////////////////////////////////////////////////////////////
+      // a token with no groups claim at all (not an empty list) and no     //
+      // policy claim tells us nothing about the user's groups              //
+      ///////////////////////////////////////////////////////////////////////
+      boolean  noPolicyInformation = (detailed.unavailable() || !groupsClaimPresent) && !claimPresent;
       SessionPermissionRules.Knowledge knowledge = voided ? SessionPermissionRules.Knowledge.VOID
          : noPolicyInformation ? SessionPermissionRules.Knowledge.UNAVAILABLE : SessionPermissionRules.Knowledge.KNOWN;
       PolicyRules denials = voided ? PolicyRules.EMPTY : PolicyRules.merge(List.of(claim.denialsOnly(), detailed.denials().denialsOnly()));
@@ -289,7 +294,7 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
             ///////////////////////////////////////////////////////////////////
             // a group pk the graph does not know may hold a Deny: void      //
             ///////////////////////////////////////////////////////////////////
-            permissions = compute(qInstance, runtime, groups, sub, userEmail, verified, PolicyRules.EMPTY, false, catalog, session.getPermissions(), unresolvedGroup);
+            permissions = compute(qInstance, runtime, groups, sub, userEmail, verified, PolicyRules.EMPTY, false, true, catalog, session.getPermissions(), unresolvedGroup);
          }
          else
          {
@@ -312,6 +317,9 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
     ** email_verified). Bootstrap operators are matched on immutable ids only.
     ** The static group fallbacks are subject to a Deny like any other grant;
     ** the bootstrap identity permissions are not.
+    **
+    ** NOT FOR SIGN-IN ASSEMBLY: sign-in, automated sessions and refresh go through
+    ** SessionPermissionRules.compute (customizeSession); this is a read helper.
     **
     ** @deprecated a plain set cannot tell void from absent or carry a Deny to the
     **             host's other sources; use resolveResult(...).apply(others)
@@ -343,7 +351,9 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
     ** groups' policies and qqq.io/permissions grant; UNAVAILABLE when the graph
     ** cannot be read. The static and bootstrap floor is NOT included; pass it, and
     ** the host's own service permissions, to PolicyResult.apply so a Deny cannot
-    ** be bypassed.
+    ** be bypassed. NOT FOR SIGN-IN ASSEMBLY: customizeSession applies the one shared
+    ** rule (SessionPermissionRules.compute) itself; use this only for a host
+    ** customizer that builds its own permission set.
     *******************************************************************************/
    public PolicyResult resolveResult(QInstance qInstance, Collection<String> groupNames, String sub, String email, boolean emailVerified)
    {

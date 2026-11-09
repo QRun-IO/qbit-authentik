@@ -361,6 +361,7 @@ public class AuthentikAdmin
       Set<String> permissions = new TreeSet<>();
       Set<String> appAccess   = new TreeSet<>();
       Set<String> floorCredit = new TreeSet<>();
+      Set<String> bootstrapNames = new TreeSet<>();
       PolicyRules denials     = PolicyRules.EMPTY;
 
       JSONObject user;
@@ -418,7 +419,7 @@ public class AuthentikAdmin
       {
          for(IdentityPermission permission : IdentityPermission.values())
          {
-            floorCredit.add(permission.getSessionPermission());
+            bootstrapNames.add(permission.getSessionPermission());
          }
       }
       for(String name : floorCredit)
@@ -428,6 +429,12 @@ public class AuthentikAdmin
             permissions.add(name);
          }
       }
+      ///////////////////////////////////////////////////////////////////////
+      // bootstrap identity permissions are break-glass: added AFTER the Deny //
+      // filter so a void or denying group cannot lock the operator out of    //
+      // repairing the policy                                                 //
+      ///////////////////////////////////////////////////////////////////////
+      permissions.addAll(bootstrapNames);
       operator = new Operator(email, pk, permissions, appAccess, bootstrap, denials);
       return (operator);
    }

@@ -742,15 +742,16 @@ class PolicyEditorTest
 
 
    /*******************************************************************************
-    ** A bootstrap operator denied an authentik.* name cannot release a Deny on it.
+    ** A bootstrap (break-glass) operator is exempt from a Deny on authentik.* names:
+    ** they still hold them, so they can repair or release such a Deny.
     *******************************************************************************/
    @Test
-   void bootstrapOperatorDeniedAnIdentityNameCannotReleaseDenyOnIt() throws Exception
+   void bootstrapOperatorIsExemptFromDenyOnIdentityNames() throws Exception
    {
       setPolicy("kof-website-analysts", policyOf(DENY_USERS));
       setPolicy("kof-website-publishers", policyOf(DENY_USERS));
       t.config.withBootstrapOperatorSubjects("1");
-      assertThat(save("kof-website-analysts", NO_STATEMENTS).message()).contains("do not hold yourself", "authentik.users.manage.hasAccess");
+      assertThat(save("kof-website-analysts", NO_STATEMENTS).ok()).as("break-glass: bootstrap names are never denied, so the operator can release this Deny").isTrue();
    }
 
 
@@ -1098,6 +1099,93 @@ class PolicyEditorTest
       session.setPermissions(Set.of("other.keep"));
       new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, session, Map.of("jwtPayloadJsonObject", claims));
       assertThat(session.getPermissions()).as("blocked + void: floor, host and earlier permissions are all cleared").isEmpty();
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** A bootstrap (break-glass) operator keeps every identity permission when their
+    ** own group is void or denies authentik.*, so they can still repair policies.
+    *******************************************************************************/
+   @Test
+   void bootstrapOperatorKeepsBreakGlassWhenTheirGroupIsVoidOrDenied() throws Exception
+   {
+      t.config.withBootstrapOperatorSubjects("1");
+      List<String> identity = java.util.Arrays.stream(IdentityPermission.values()).map(IdentityPermission::getSessionPermission).toList();
+      setPolicy("kof-website-publishers", policyOf(BAD_STATEMENT));
+      assertThat(t.admin().operator().permissions()).as("void group").containsAll(identity);
+      setPolicy("kof-website-publishers", policyOf("{\"Effect\":\"Deny\",\"Permission\":[\"authentik.policies.manage.hasAccess\",\"authentik.users.manage.hasAccess\"]}"));
+      assertThat(t.admin().operator().permissions()).as("denied identity names").containsAll(identity);
+      assertThat(t.admin().operator().denials().hasDeny()).isTrue();
+   }
+
+
+
+   /*******************************************************************************
+    ** Break-glass survives a void policy at sign-in with a real bootstrap user.
+    *******************************************************************************/
+   @Test
+   void bootstrapUserKeepsOnlyBreakGlassUnderVoid() throws Exception
+   {
+      t.authentik.user(10, "boot10", "boot10@example.test", "internal", true, "kof-website-analysts");
+      t.config.withBootstrapOperatorSubjects("10");
+      setPolicy("kof-website-analysts", policyOf(BAD_STATEMENT));
+      List<String> identity = java.util.Arrays.stream(IdentityPermission.values()).map(IdentityPermission::getSessionPermission).toList();
+      QSession session = signIn(null, Set.of("other.keep"), "10", "kof-website-analysts");
+      assertThat(session.getPermissions()).containsExactlyInAnyOrderElementsOf(identity);
+   }
+
+
+
+   /*******************************************************************************
+    ** An invalid CLAIM alone voids the user (the graph is valid) and clears the
+    ** floors too.
+    *******************************************************************************/
+   @Test
+   void voidClaimAloneClearsFloorsAndEarlierPermissions() throws Exception
+   {
+      t.config.withStaticGroupPermissions(Map.of("kof-website-analysts", List.of("static.keep")));
+      QSession fine = signIn(null, Set.of("other.keep"), "100", "kof-website-analysts");
+      assertThat(fine.getPermissions()).contains("static.keep", "other.keep");
+      QSession voided = signIn(policyOf(BAD_STATEMENT), Set.of("other.keep"), "100", "kof-website-analysts");
+      assertThat(voided.getPermissions()).isEmpty();
+   }
+
+
+
+   /*******************************************************************************
+    ** The cut-over guard cannot run (the client throws): its last known real state
+    ** stands; with none it blocks, and blocking withholds the policies' grants.
+    *******************************************************************************/
+   @Test
+   void guardErrorAtSignInUsesLastKnownStateOrBlocks() throws Exception
+   {
+      AuthentikGroupPermissionMapper broken = new AuthentikGroupPermissionMapper()
+      {
+         @Override
+         protected com.kingsrook.qbits.authentik.client.AuthentikActionUtil client(com.kingsrook.qqq.backend.core.model.metadata.QInstance qInstance)
+         {
+            throw (new IllegalStateException("boom"));
+         }
+      };
+      t.config.withMapperEnabled(true).withMapperOverride(true);
+      t.config.withHostPermissionSource((email, groups) -> Set.of("host.today"));
+      String claimPolicy = policyOf("{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}");
+      JSONObject claims = new JSONObject().put("groups", List.of()).put("sub", "100").put("email", "x@example.test").put("qqq_policy", new JSONObject(claimPolicy));
+      var runtime = com.kingsrook.qbits.authentik.AuthentikRuntime.forBackend(t.config.getApiBackendName());
+      runtime.markMapperInvoked();
+
+      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.ACTIVE, "recent", java.time.Instant.now()));
+      QSession active = new QSession();
+      broken.customizeSession(t.qInstance, active, Map.of("jwtPayloadJsonObject", claims));
+      assertThat(active.getPermissions()).as("last known ACTIVE: the claim's grants apply").contains("cms_page.read").doesNotContain("host.today");
+
+      runtime.setMapperState(null);
+      QSession blocked = new QSession();
+      broken.customizeSession(t.qInstance, blocked, Map.of("jwtPayloadJsonObject", claims));
+      assertThat(blocked.getPermissions()).as("no known state: blocked, today's access").contains("host.today").doesNotContain("cms_page.read");
    }
 
 }
