@@ -118,6 +118,33 @@ class AuthentikHealthChecksTest
 
 
    /*******************************************************************************
+    ** With tokens off the token broker is not used, so no token_broker check is
+    ** registered (it could only ever show UNKNOWN "not configured"); the rest stay.
+    *******************************************************************************/
+   @Test
+   void registrationWithTokensOffOmitsTokenBroker() throws QException
+   {
+      QInstance tokensOff = AuthentikTestSupport.produce(AuthentikTestSupport.unitConfig().withApiToken(SECRET).withTokensEnabled(false));
+      var checks = HealthChecksMetaData.ofOrWithNew(tokensOff).resolveAll(tokensOff);
+      assertThat(checks).extracting(c -> c.getName()).containsExactly("authentik.api", "authentik.api_token", "authentik.mapper");
+   }
+
+
+
+   /*******************************************************************************
+    ** With tokens explicitly on the token broker check is registered as before.
+    *******************************************************************************/
+   @Test
+   void registrationWithTokensOnKeepsTokenBroker() throws QException
+   {
+      QInstance tokensOn = AuthentikTestSupport.produce(AuthentikTestSupport.unitConfig().withApiToken(SECRET).withTokensEnabled(true));
+      var checks = HealthChecksMetaData.ofOrWithNew(tokensOn).resolveAll(tokensOn);
+      assertThat(checks).extracting(c -> c.getName()).containsExactly("authentik.api", "authentik.api_token", "authentik.mapper", "authentik.token_broker");
+   }
+
+
+
+   /*******************************************************************************
     ** Version responses are allowlisted before entering details.
     *******************************************************************************/
    @Test
