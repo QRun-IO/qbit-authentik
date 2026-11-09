@@ -169,7 +169,7 @@ class UserGroupCrudTest
       assertThat(run(AdminRequest.of(AdminAction.DELETE_GROUP, analysts, "cleanup").with("confirmText", "kof-website-analysts")).message()).contains("child groups (child-of-analysts)");
 
       String child = t.authentik.pk("child-of-analysts");
-      PolicyStore.save(t.config, child, "child-of-analysts", new JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.0.0").put("Statement", new JSONArray()), 0, "x", null);
+      PolicyStore.save(t.config, child, "child-of-analysts", new JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.1.0").put("Statement", new JSONArray()), 0, "x", null);
       AuthentikAdmin.AdminResult deleted = run(AdminRequest.of(AdminAction.DELETE_GROUP, child, "cleanup").with("confirmText", "child-of-analysts"));
       assertThat(deleted.ok()).as(deleted.message()).isTrue();
       assertThat(t.authentik.groups).doesNotContainKey(child);

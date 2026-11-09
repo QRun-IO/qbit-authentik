@@ -24,6 +24,7 @@ import com.kingsrook.qbits.authentik.RequiresDockerCondition;
 import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qbits.authentik.policy.PolicyGenerator;
 import com.kingsrook.qbits.authentik.policy.PolicyParser;
+import com.kingsrook.qbits.authentik.policy.PolicyTestSupport;
 import com.kingsrook.qbits.authentik.policy.PolicyPermissions;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -122,17 +123,22 @@ class PolicyClaimMappingIT
       String parent = group("policy-parent", null, PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("contentApp.hasAccess"), format)));
       String child  = group("policy-child", parent, PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("cms_page.read", "cms_page.edit"), format)));
       group("policy-object", null, PolicyGenerator.generate(List.of("objectAttr.read"), format));
-      group("policy-other-spec", null, PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("ignored.read"), new PolicyFormat("other", "1.0.0", "x", "y"))));
-
       int member = user("policy.member", child);
       admin.post("/core/groups/" + admin.groupPk("policy-object") + "/add_user/", new JSONObject().put("pk", member));
-      admin.post("/core/groups/" + admin.groupPk("policy-other-spec") + "/add_user/", new JSONObject().put("pk", member));
 
       JSONObject claims = claimsFor(member);
       assertThat(claims.has("qqq_policy")).isTrue();
-      assertThat(PolicyPermissions.fromClaims(claims, format))
-         .as("parent (inherited), child, an object-valued attribute; another spec is skipped")
+      assertThat(PolicyParser.parseStrict(claims.get("qqq_policy"), format).rules().exactGrants())
+         .as("parent (inherited), child, an object-valued attribute")
          .containsExactlyInAnyOrder("contentApp.hasAccess", "cms_page.read", "cms_page.edit", "objectAttr.read");
+
+      ///////////////////////////////////////////////////////////////////////
+      // a document under the attribute that does not carry exactly our spec //
+      // voids the whole claim (it could hold a Deny); it is never skipped    //
+      ///////////////////////////////////////////////////////////////////////
+      group("policy-other-spec", null, PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("ignored.read"), new PolicyFormat("other", "1.1.0", "x", "y"))));
+      admin.post("/core/groups/" + admin.groupPk("policy-other-spec") + "/add_user/", new JSONObject().put("pk", member));
+      assertThat(PolicyParser.parse(claimsFor(member).get("qqq_policy"), format).isVoid()).isTrue();
    }
 
 
@@ -144,6 +150,6 @@ class PolicyClaimMappingIT
    void userWithoutPoliciesGetsAnEmptyDocument() throws Exception
    {
       JSONObject claims = claimsFor(user("policy.nobody", null));
-      assertThat(PolicyParser.parseStrict(claims.get("qqq_policy"), PolicyFormat.DEFAULT).permissions()).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(claims.get("qqq_policy"), PolicyFormat.DEFAULT).rules())).isEmpty();
    }
 }

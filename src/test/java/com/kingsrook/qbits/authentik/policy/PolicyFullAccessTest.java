@@ -68,21 +68,24 @@ class PolicyFullAccessTest
    void parserAcceptsOnlyExplicitFullAccess() throws Exception
    {
       JSONObject document = document();
-      assertThat(PolicyParser.parseStrict(document, FORMAT).permissions()).containsExactly(PolicyPermissions.FULL_ACCESS);
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(document, FORMAT).rules())).containsExactly(PolicyPermissions.FULL_ACCESS);
       document.getJSONArray("Statement").put(PolicyParserTest.statement("Allow", List.of("read"), List.of("cms_page")));
-      assertThat(PolicyParser.parseStrict(document, FORMAT).permissions()).containsExactly(PolicyPermissions.FULL_ACCESS);
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(document, FORMAT).rules())).containsExactly(PolicyPermissions.FULL_ACCESS);
       document.getJSONArray("Statement").put(PolicyParserTest.statement("Deny", List.of("read"), List.of("cms_page")));
-      assertThat(PolicyParser.parse(document, FORMAT)).isEmpty();
+      PolicyRules withDeny = PolicyParser.parse(document, FORMAT);
+      assertThat(withDeny.hasFullAccess()).isTrue();
+      assertThat(withDeny.hasDeny()).isTrue();
+      assertThat(withDeny.denies("cms_page.read")).isTrue();
       for(List<String> actions : List.of(List.of("read"), List.of("*", "read"), List.<String>of()))
       {
          JSONObject invalid = PolicyParserTest.document(PolicyParserTest.statement("Allow", actions, List.of("*")));
          assertThatThrownBy(() -> PolicyParser.parseStrict(invalid, FORMAT)).hasMessageContaining("requires Action");
-         assertThat(PolicyParser.parse(invalid, FORMAT)).isEmpty();
+         assertThat(PolicyTestSupport.names(PolicyParser.parse(invalid, FORMAT))).isEmpty();
       }
       JSONObject badResource = PolicyParserTest.document(PolicyParserTest.statement("Allow", List.of("*"), List.of("*", "bad.resource")));
-      assertThat(PolicyParser.parse(badResource, FORMAT)).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(badResource, FORMAT))).isEmpty();
       JSONObject mixedResources = PolicyParserTest.document(PolicyParserTest.statement("Allow", List.of("*"), List.of("*", "cms_page")));
-      assertThat(PolicyParser.parse(mixedResources, FORMAT)).containsExactly(PolicyPermissions.FULL_ACCESS);
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(mixedResources, FORMAT))).containsExactly(PolicyPermissions.FULL_ACCESS);
    }
 
 
@@ -99,10 +102,9 @@ class PolicyFullAccessTest
       assertThat(PolicyGenerator.toCompact(PolicyGenerator.canonical(mixed, FORMAT))).isEqualTo(expected);
       JSONObject generated = PolicyGenerator.generate(Set.of(PolicyPermissions.FULL_ACCESS, "cms_page.read"), FORMAT);
       assertThat(PolicyGenerator.toCompact(generated)).isEqualTo(expected);
-      assertThat(PolicyParser.parseStrict(PolicyGenerator.toPretty(generated), FORMAT).permissions()).containsExactly(PolicyPermissions.FULL_ACCESS);
-      Set<String> fiveActions = PolicyParser.parse(PolicyParserTest.document(PolicyParserTest.statement("Allow", List.of("*"), List.of("cms_page"))), FORMAT);
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(PolicyGenerator.toPretty(generated), FORMAT).rules())).containsExactly(PolicyPermissions.FULL_ACCESS);
+      Set<String> fiveActions = PolicyTestSupport.names(PolicyParser.parse(PolicyParserTest.document(PolicyParserTest.statement("Allow", List.of("*"), List.of("cms_page"))), FORMAT));
       assertThat(PolicyGenerator.toCompact(PolicyGenerator.generate(fiveActions, FORMAT))).doesNotContain("[\"*\"]");
-      assertThat(PolicyCatalog.of(PolicyCatalogTest.instance()).unknownPermissions(Set.of(PolicyPermissions.FULL_ACCESS))).isEmpty();
    }
 
 
@@ -138,7 +140,7 @@ class PolicyFullAccessTest
       }
       assertThat(resolver.resolveUser(7).grantedBy().get("futureProcess.hasAccess")).containsExactly("Owners");
       assertThat(resolver.resolveGroups(List.of("child"), "parent").sessionPermissions()).isEmpty();
-      assertThat(graph.byPk("parent").policyPermissions()).containsExactly(PolicyPermissions.FULL_ACCESS);
+      assertThat(PolicyTestSupport.names(graph.byPk("parent").policy())).containsExactly(PolicyPermissions.FULL_ACCESS);
 
       JSONObject claims = new JSONObject().put(FORMAT.claim(), document());
       assertThat(PolicyPermissions.fromClaims(claims, FORMAT, catalog)).isEqualTo(permissions);

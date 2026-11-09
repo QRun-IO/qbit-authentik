@@ -649,7 +649,7 @@ public final class AuthentikProcesses
             case EDIT_USER_PERMISSIONS ->
             {
                JSONObject group = admin.userAccessGroup(pk);
-               output.addValue("expectedFingerprint", group == null ? "absent" : AuthentikSafety.groupFingerprint(group));
+               output.addValue("expectedFingerprint", group == null ? "absent" : AuthentikSafety.groupFingerprint(group, admin.getUtil().getRuntime().getConfig().getPolicyFormat().attribute()));
                List<String> permissions = group == null ? null : AuthentikJson.stringList(group.optJSONObject("attributes"), AuthentikJson.ATTR_PERMISSIONS);
                output.addValue("permissions", permissions == null ? "" : String.join("\n", permissions));
             }
@@ -659,7 +659,7 @@ public final class AuthentikProcesses
                output.addValue(PolicyEditorWidget.GROUP_PK_PARAM, pk);
                if(group != null)
                {
-                  output.addValue("expectedFingerprint", AuthentikSafety.groupFingerprint(group));
+                  output.addValue("expectedFingerprint", AuthentikSafety.groupFingerprint(group, admin.getUtil().getRuntime().getConfig().getPolicyFormat().attribute()));
                }
             }
             case EDIT_USER ->
@@ -670,7 +670,7 @@ public final class AuthentikProcesses
                   output.addValue("username", user.optString("username"));
                   if(canSeeAttributes())
                   {
-                     output.addValue(AuthentikAdmin.OTHER_ATTRIBUTES, AuthentikAdmin.otherAttributes(user.optJSONObject("attributes")).toString(2));
+                     output.addValue(AuthentikAdmin.OTHER_ATTRIBUTES, AuthentikAdmin.otherAttributes(user.optJSONObject("attributes"), admin.getUtil().getRuntime().getConfig().getPolicyFormat().attribute()).toString(2));
                   }
                   output.addValue("name", user.optString("name"));
                   output.addValue("email", user.optString("email"));
@@ -683,12 +683,12 @@ public final class AuthentikProcesses
                JSONObject group = admin.getUtil().getApiJsonOrNull("/core/groups/" + pk + "/?include_users=true&include_parents=true&include_children=true");
                if(group != null)
                {
-                  output.addValue("expectedFingerprint", AuthentikSafety.groupFingerprint(group));
+                  output.addValue("expectedFingerprint", AuthentikSafety.groupFingerprint(group, admin.getUtil().getRuntime().getConfig().getPolicyFormat().attribute()));
                   if(def.action() == AdminAction.EDIT_GROUP)
                   {
                      if(canSeeAttributes())
                      {
-                        output.addValue(AuthentikAdmin.OTHER_ATTRIBUTES, AuthentikAdmin.otherAttributes(group.optJSONObject("attributes")).toString(2));
+                        output.addValue(AuthentikAdmin.OTHER_ATTRIBUTES, AuthentikAdmin.otherAttributes(group.optJSONObject("attributes"), admin.getUtil().getRuntime().getConfig().getPolicyFormat().attribute()).toString(2));
                      }
                      output.addValue("name", group.optString("name"));
                      JSONArray parents = group.optJSONArray("parents_obj");

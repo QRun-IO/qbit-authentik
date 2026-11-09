@@ -17,11 +17,13 @@
 package com.kingsrook.qbits.authentik.policy;
 
 
-import java.util.Collections;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import com.kingsrook.qqq.backend.core.logging.QLogger;
 import org.json.JSONArray;
@@ -31,12 +33,16 @@ import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
 
 
 /*******************************************************************************
- ** Parses a policy document (docs/POLICY-FORMAT.md) into QQQ permission names.
+ ** Parses policy documents (docs/POLICY-FORMAT.md) into typed PolicyRules,
+ ** never into plain permission names: a Deny or a prefix cannot be mistaken
+ ** for a grant.
  **
- ** parse() FAILS CLOSED: any problem (unknown spec, unsupported version, a
- ** statement that is not Allow, an unknown action, a bad resource, malformed
- ** JSON, ...) grants zero permissions and logs a warning. parseStrict() throws
- ** a PolicyParseException naming the problem instead (for the editor).
+ ** parse() FAILS CLOSED: any problem (unknown spec, unsupported version, an
+ ** unknown effect or key, an unknown action, a bad resource or prefix,
+ ** malformed JSON, ...) gives void rules, which grant nothing, and logs a
+ ** warning. parseStrict() throws a PolicyParseException naming the problem
+ ** instead (for the editor). parseAll() merges the documents of one user and
+ ** voids the whole merge when any one is invalid.
  *******************************************************************************/
 public final class PolicyParser
 {
@@ -45,18 +51,32 @@ public final class PolicyParser
    /** A valid resource: a QQQ permission base name. */
    public static final Pattern RESOURCE_PATTERN = Pattern.compile("[A-Za-z0-9_]+");
 
-   /** The only effect in 1.0.0. */
+   /** A valid prefix resource: at least two characters before the "*", the literal part ending in an underscore. */
+   public static final Pattern PREFIX_PATTERN = Pattern.compile("([A-Za-z0-9_]+_)\\*");
+
+   /** A valid exact permission name: dot-separated segments of [A-Za-z0-9_-]; a bare name has no dot. */
+   public static final Pattern PERMISSION_PATTERN = Pattern.compile("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*");
+
+   /** The effect that grants. */
    public static final String ALLOW = "Allow";
+
+   /** The effect that withholds; it always wins. */
+   public static final String DENY = "Deny";
+
+   private static final Set<String> STATEMENT_KEYS = Set.of("Effect", "Action", "Resource", "Permission");
+
+   private static final Set<String> DOCUMENT_KEYS = Set.of("PolicySpec", "PolicyVersion", "Statement");
 
 
 
    /*******************************************************************************
     ** The result of a successful parse.
     **
-    ** @param permissions QQQ permission names, or the symbolic FULL_ACCESS marker
-    ** @param resources   every resource named, in document order
+    ** @param rules     the typed Allow and Deny terms
+    ** @param resources every resource named, in document order
+    ** @param named     exact names given through the Permission key
     *******************************************************************************/
-   public record Parsed(Set<String> permissions, Set<String> resources)
+   public record Parsed(PolicyRules rules, Set<String> resources, Set<String> named)
    {
    }
 
@@ -72,13 +92,13 @@ public final class PolicyParser
 
 
    /*******************************************************************************
-    ** The permissions a document grants, or none (with a warning) when it is
-    ** missing or invalid in any way.
+    ** The rules of a document, or void rules (with a warning) when it is
+    ** invalid in any way. A null or JSON-null document is valid and empty.
     **
     ** @param document a JSONObject, a Map, or a JSON string (as stored in a group
-    **                 attribute or a token claim); null grants nothing
+    **                 attribute or a token claim)
     *******************************************************************************/
-   public static Set<String> parse(Object document, PolicyFormat format)
+   public static PolicyRules parse(Object document, PolicyFormat format)
    {
       return (parse(document, format, null));
    }
@@ -87,23 +107,39 @@ public final class PolicyParser
 
    /*******************************************************************************
     ** Parse with the catalog of explicitly grantable table features; an invalid
-    ** document still grants nothing.
+    ** document gives void rules.
     *******************************************************************************/
-   public static Set<String> parse(Object document, PolicyFormat format, PolicyCatalog catalog)
+   public static PolicyRules parse(Object document, PolicyFormat format, PolicyCatalog catalog)
    {
       if(document == null || JSONObject.NULL.equals(document))
       {
-         return (Collections.emptySet());
+         return (PolicyRules.EMPTY);
       }
       try
       {
-         return (parseStrict(document, format, catalog).permissions());
+         return (parseStrict(document, format, catalog).rules());
       }
       catch(PolicyParseException e)
       {
-         LOG.warn("Policy document rejected; it grants no permissions", logPair("reason", e.getMessage()));
-         return (Collections.emptySet());
+         LOG.warn("Policy document rejected; it voids the user's policies", logPair("reason", e.getMessage()));
+         return (PolicyRules.voided(e.getMessage()));
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Parse every document of one user (the policies of their groups, direct
+    ** and inherited) and merge. ONE invalid document voids the lot.
+    *******************************************************************************/
+   public static PolicyRules parseAll(Collection<?> documents, PolicyFormat format, PolicyCatalog catalog)
+   {
+      List<PolicyRules> all = new ArrayList<>();
+      for(Object document : documents)
+      {
+         all.add(parse(document, format, catalog));
+      }
+      return (PolicyRules.merge(all));
    }
 
 
@@ -124,8 +160,35 @@ public final class PolicyParser
     *******************************************************************************/
    public static Parsed parseStrict(Object document, PolicyFormat format, PolicyCatalog catalog) throws PolicyParseException
    {
-      JSONObject json = asObject(document);
-      PolicyFormat f = format == null ? PolicyFormat.DEFAULT : format;
+      return (parseStrict(document, format, catalog, null));
+   }
+
+
+
+   /*******************************************************************************
+    ** The editor's save-time parse: as parseStrict, and additionally refuses a
+    ** prefix, a named permission, or a Deny of a named resource that matches
+    ** nothing in the universe (a mistyped Deny that silently does nothing is
+    ** the dangerous case).
+    *******************************************************************************/
+   public static Parsed parseForSave(Object document, PolicyFormat format, PolicyCatalog catalog, PolicyUniverse universe) throws PolicyParseException
+   {
+      if(universe == null)
+      {
+         throw (new IllegalArgumentException("A universe is required for save-time checks"));
+      }
+      return (parseStrict(document, format, catalog, universe));
+   }
+
+
+
+   /*******************************************************************************
+    ** The shared parse; a non-null universe turns on the save-time checks.
+    *******************************************************************************/
+   private static Parsed parseStrict(Object document, PolicyFormat format, PolicyCatalog catalog, PolicyUniverse universe) throws PolicyParseException
+   {
+      JSONObject   json = asObject(document);
+      PolicyFormat f    = format == null ? PolicyFormat.DEFAULT : format;
 
       Object spec = json.opt("PolicySpec");
       if(!(spec instanceof String s) || !s.equals(f.spec()))
@@ -138,12 +201,22 @@ public final class PolicyParser
          throw (new PolicyParseException("PolicyVersion must be \"" + f.version() + "\" (found " + describe(version) + ")"));
       }
 
-      Set<String> permissions = new TreeSet<>();
-      Set<String> resources   = new LinkedHashSet<>();
-      Object      statements  = json.opt("Statement");
+      for(String key : json.keySet())
+      {
+         if(!DOCUMENT_KEYS.contains(key))
+         {
+            throw (new PolicyParseException("unknown top-level key \"" + shorten(key) + "\" (only PolicySpec, PolicyVersion and Statement are supported; a misspelled Statement would otherwise read as an empty policy)"));
+         }
+      }
+
+      Set<PolicyTerm> allow      = new LinkedHashSet<>();
+      Set<PolicyTerm> deny       = new LinkedHashSet<>();
+      Set<String>     resources  = new LinkedHashSet<>();
+      Set<String>     named      = new LinkedHashSet<>();
+      Object          statements = json.opt("Statement");
       if(statements == null)
       {
-         return (new Parsed(permissions, resources));
+         throw (new PolicyParseException("Statement is required (an array; an empty array grants nothing)"));
       }
       if(!(statements instanceof JSONArray array))
       {
@@ -156,59 +229,220 @@ public final class PolicyParser
          {
             throw (new PolicyParseException("Statement " + (i + 1) + " must be an object"));
          }
-         Object effect = statement.opt("Effect");
-         if(!ALLOW.equals(effect))
-         {
-            throw (new PolicyParseException("Statement " + (i + 1) + ": Effect must be \"Allow\" (found " + describe(effect) + "); Deny is not supported yet"));
-         }
+         parseStatement("Statement " + (i + 1), statement, catalog, universe, allow, deny, resources, named);
+      }
+      return (new Parsed(PolicyRules.of(allow, deny), resources, named));
+   }
 
-         Set<String> statementResources = strings(statement.opt("Resource"), "Statement " + (i + 1) + ": Resource");
-         Set<String> statementActions = strings(statement.opt("Action"), "Statement " + (i + 1) + ": Action");
-         if(statementResources.contains("*") && !statementActions.equals(Set.of("*")))
+
+
+   /*******************************************************************************
+    ** One statement into the Allow or Deny terms.
+    *******************************************************************************/
+   private static void parseStatement(String where, JSONObject statement, PolicyCatalog catalog, PolicyUniverse universe,
+      Set<PolicyTerm> allow, Set<PolicyTerm> deny, Set<String> resources, Set<String> named) throws PolicyParseException
+   {
+      for(String key : statement.keySet())
+      {
+         if(!STATEMENT_KEYS.contains(key))
          {
-            throw (new PolicyParseException("Statement " + (i + 1) + ": Resource \"*\" requires Action [\"*\"] (full access)"));
+            throw (new PolicyParseException(where + ": unknown key \"" + shorten(key) + "\" (only Effect, Action, Resource and Permission are supported)"));
          }
-         Set<String> actions = new LinkedHashSet<>();
-         for(String name : statementActions)
+      }
+      Object effect = statement.opt("Effect");
+      if(!ALLOW.equals(effect) && !DENY.equals(effect))
+      {
+         throw (new PolicyParseException(where + ": Effect must be \"Allow\" or \"Deny\" (found " + describe(effect) + ")"));
+      }
+      boolean         isDeny = DENY.equals(effect);
+      Set<PolicyTerm> target = isDeny ? deny : allow;
+
+      if(statement.has("Permission"))
+      {
+         if(statement.has("Action") || statement.has("Resource"))
          {
-            if(PolicyAction.WILDCARD.equals(name))
+            throw (new PolicyParseException(where + ": Permission cannot be combined with Action or Resource"));
+         }
+         Set<String> names = strings(statement.opt("Permission"), where + ": Permission");
+         if(names.isEmpty())
+         {
+            throw (new PolicyParseException(where + ": Permission is empty (a statement that names nothing does nothing)"));
+         }
+         for(String name : names)
+         {
+            if(!PERMISSION_PATTERN.matcher(name).matches())
             {
-               for(PolicyAction action : PolicyAction.values())
-               {
-                  actions.add(action.getJsonName());
-               }
+               throw (new PolicyParseException(where + ": permission \"" + shorten(name) + "\" must be dot-separated names of [A-Za-z0-9_-]"));
+            }
+            if(universe != null && !universe.names().contains(name))
+            {
+               throw (new PolicyParseException(where + ": permission \"" + name + "\" matches nothing in this app"));
+            }
+            target.add(new PolicyTerm.Exact(name));
+            named.add(name);
+         }
+         return;
+      }
+
+      Set<String> statementResources = strings(statement.opt("Resource"), where + ": Resource");
+      Set<String> statementActions   = strings(statement.opt("Action"), where + ": Action");
+      if(statementResources.contains("*") && !statementActions.equals(Set.of("*")))
+      {
+         throw (new PolicyParseException(where + ": Resource \"*\" requires Action [\"*\"] (full access)"));
+      }
+      if(statementResources.isEmpty() || statementActions.isEmpty())
+      {
+         throw (new PolicyParseException(where + ": " + (statementResources.isEmpty() ? "Resource" : "Action") + " is empty (a statement that names nothing does nothing)"));
+      }
+      for(String resource : statementResources)
+      {
+         if(!resource.equals("*") && resource.indexOf('*') >= 0 && !PREFIX_PATTERN.matcher(resource).matches())
+         {
+            throw (new PolicyParseException(where + ": \"" + shorten(resource) + "\" is not a valid prefix (at least two characters before the \"*\", the literal part ending in \"_\", and the \"*\" last)"));
+         }
+      }
+      checkActions(where, statementActions, statementResources, catalog);
+
+      boolean     star   = statementActions.contains(PolicyAction.WILDCARD);
+      Set<String> listed = concreteActions(statementActions);
+      for(String resource : statementResources)
+      {
+         if(resource.equals("*"))
+         {
+            target.add(new PolicyTerm.Everything());
+            resources.add(resource);
+            continue;
+         }
+         Matcher prefixMatch = PREFIX_PATTERN.matcher(resource);
+         if(prefixMatch.matches())
+         {
+            String prefix = prefixMatch.group(1);
+            resources.add(resource);
+            if(isDeny && star)
+            {
+               target.add(new PolicyTerm.Prefix(prefix, null));
             }
             else
             {
-               if(PolicyAction.fromJsonName(name).isEmpty()
-                  && (catalog == null || statementResources.isEmpty() || !statementResources.stream().allMatch(resource -> catalog.hasFeature(resource, name))))
+               for(String action : listed)
                {
-                  throw (new PolicyParseException("Statement " + (i + 1) + ": unknown action \"" + name + "\""));
+                  target.add(new PolicyTerm.Prefix(prefix, action));
                }
-               actions.add(name);
+            }
+            if(universe != null && !prefixMatchesSomething(universe, prefix, listed, isDeny && star))
+            {
+               throw (new PolicyParseException(where + ": prefix \"" + resource + "\" matches nothing in this app"));
+            }
+            continue;
+         }
+         if(!RESOURCE_PATTERN.matcher(resource).matches())
+         {
+            throw (new PolicyParseException(where + ": resource \"" + shorten(resource) + "\" must match [A-Za-z0-9_]+"));
+         }
+         resources.add(resource);
+         if(isDeny && star)
+         {
+            target.add(new PolicyTerm.Base(resource));
+         }
+         else
+         {
+            for(String action : listed)
+            {
+               target.add(new PolicyTerm.Exact(resource + "." + action));
             }
          }
-
-         for(String resource : statementResources)
+         if(isDeny && universe != null && !namedResourceExists(universe, resource, statementActions))
          {
-            if(resource.equals("*"))
-            {
-               permissions.add(PolicyPermissions.FULL_ACCESS);
-               resources.add(resource);
-               continue;
-            }
-            if(!RESOURCE_PATTERN.matcher(resource).matches())
-            {
-               throw (new PolicyParseException("Statement " + (i + 1) + ": resource \"" + resource + "\" must match [A-Za-z0-9_]+"));
-            }
-            resources.add(resource);
-            for(String action : actions)
-            {
-               permissions.add(resource + "." + action);
-            }
+            throw (new PolicyParseException(where + ": Deny of \"" + resource + "\" matches nothing in this app"));
          }
       }
-      return (new Parsed(permissions.contains(PolicyPermissions.FULL_ACCESS) ? Set.of(PolicyPermissions.FULL_ACCESS) : permissions, resources));
+   }
+
+
+
+   /*******************************************************************************
+    ** The concrete action names of a statement: "*" is the five standard
+    ** actions (a Deny gets a Base or Prefix term for everything else besides,
+    ** added by the caller).
+    *******************************************************************************/
+   private static Set<String> concreteActions(Set<String> statementActions)
+   {
+      Set<String> actions = new LinkedHashSet<>();
+      for(String name : statementActions)
+      {
+         if(PolicyAction.WILDCARD.equals(name))
+         {
+            for(PolicyAction action : PolicyAction.values())
+            {
+               actions.add(action.getJsonName());
+            }
+         }
+         else
+         {
+            actions.add(name);
+         }
+      }
+      return (actions);
+   }
+
+
+
+   /*******************************************************************************
+    ** Every action must be standard, "*", or a feature registered for every
+    ** listed resource (for a prefix: for at least one match).
+    *******************************************************************************/
+   private static void checkActions(String where, Set<String> statementActions, Set<String> statementResources, PolicyCatalog catalog) throws PolicyParseException
+   {
+      for(String name : statementActions)
+      {
+         if(PolicyAction.WILDCARD.equals(name) || PolicyAction.fromJsonName(name).isPresent())
+         {
+            continue;
+         }
+         boolean registered = catalog != null && !statementResources.isEmpty() && statementResources.stream().allMatch(resource ->
+         {
+            Matcher prefixMatch = PREFIX_PATTERN.matcher(resource);
+            return (prefixMatch.matches() ? catalog.hasFeatureUnderPrefix(prefixMatch.group(1), name) : catalog.hasFeature(resource, name));
+         });
+         if(!registered)
+         {
+            throw (new PolicyParseException(where + ": unknown action \"" + shorten(name) + "\""));
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether a prefix matches any name of the universe, for the listed actions
+    ** (or any action).
+    *******************************************************************************/
+   private static boolean prefixMatchesSomething(PolicyUniverse universe, String prefix, Set<String> actions, boolean anyAction)
+   {
+      if(anyAction)
+      {
+         return (!new PolicyTerm.Prefix(prefix, null).expand(universe).isEmpty());
+      }
+      return (actions.stream().anyMatch(action -> !new PolicyTerm.Prefix(prefix, action).expand(universe).isEmpty()));
+   }
+
+
+
+   /*******************************************************************************
+    ** Whether the universe has any permission of a named resource for the
+    ** listed actions ("*" counts as any action).
+    *******************************************************************************/
+   private static boolean namedResourceExists(PolicyUniverse universe, String resource, Set<String> statementActions)
+   {
+      boolean any = statementActions.contains(PolicyAction.WILDCARD);
+      for(String name : universe.names())
+      {
+         if(new PolicyTerm.Base(resource).matches(name) && (any || statementActions.contains(name.substring(name.lastIndexOf('.') + 1))))
+         {
+            return (true);
+         }
+      }
+      return (false);
    }
 
 
@@ -270,6 +504,16 @@ public final class PolicyParser
 
 
    /*******************************************************************************
+    ** A name shortened for messages (never the whole value).
+    *******************************************************************************/
+   private static String shorten(String text)
+   {
+      return (text.length() > 40 ? text.substring(0, 40) + "..." : text);
+   }
+
+
+
+   /*******************************************************************************
     ** A short description of a found value for messages (never the whole value).
     *******************************************************************************/
    private static String describe(Object value)
@@ -280,7 +524,7 @@ public final class PolicyParser
       }
       if(value instanceof String text)
       {
-         return ("\"" + (text.length() > 40 ? text.substring(0, 40) + "..." : text) + "\"");
+         return ("\"" + shorten(text) + "\"");
       }
       return (value.getClass().getSimpleName());
    }

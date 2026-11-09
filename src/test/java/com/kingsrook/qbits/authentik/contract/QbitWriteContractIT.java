@@ -33,6 +33,7 @@ import com.kingsrook.qbits.authentik.admin.AdminAction;
 import com.kingsrook.qbits.authentik.admin.AdminRequest;
 import com.kingsrook.qbits.authentik.admin.AuthentikAdmin;
 import com.kingsrook.qbits.authentik.client.AuthentikActionUtil;
+import com.kingsrook.qbits.authentik.policy.PolicyTestSupport;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
@@ -73,7 +74,7 @@ class QbitWriteContractIT
    private static final String OPERATOR_EMAIL = "wr.operator@example.test";
 
    /** The operator's own policy: they may grant read and edit on wr_page. */
-   private static final String WR_POLICY = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"wr_page\"]}]}";
+   private static final String WR_POLICY = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"wr_page\"]}]}";
 
    /** The phase 2/3 permissions of DESIGN.md section 5.1 (plus view_flow to resolve the invitation flow by slug). */
    private static final List<String> ROLE_PERMISSIONS = List.of(
@@ -321,22 +322,22 @@ class QbitWriteContractIT
    {
       admin.post("/core/groups/", new JSONObject().put("name", "wr-policy").put("attributes", new JSONObject().put("owner-note", "set in the Authentik UI")));
       String pk = admin.groupPk("wr-policy");
-      String document = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"delete\"],\"Resource\":[\"wr_page\"]}]}";
+      String document = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"delete\"],\"Resource\":[\"wr_page\"]}]}";
 
-      AuthentikAdmin.AdminResult escalation = run(AdminRequest.of(AdminAction.SAVE_POLICY, pk, "contract test").with(AuthentikAdmin.POLICY_DOCUMENT, document));
+      AuthentikAdmin.AdminResult escalation = savePolicy(pk, document);
       assertThat(escalation.ok()).isFalse();
       assertThat(escalation.message()).contains("wr_page.delete");
 
       String allowed = document.replace(",\"delete\"", "");
-      AuthentikAdmin.AdminResult saved = run(AdminRequest.of(AdminAction.SAVE_POLICY, pk, "contract test").with(AuthentikAdmin.POLICY_DOCUMENT, allowed));
+      AuthentikAdmin.AdminResult saved = savePolicy(pk, allowed);
       assertThat(saved.ok()).as(saved.message()).isTrue();
 
       JSONObject attributes = admin.get("/core/groups/" + pk + "/").json().getJSONObject("attributes");
       assertThat(attributes.getString("owner-note")).isEqualTo("set in the Authentik UI");
-      assertThat(attributes.getString("qqq.io/policy")).isEqualTo("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"wr_page\"]}]}");
-      assertThat(AuthentikActionUtil.forBackend(config.getApiBackendName()).groupGraph().byPk(pk).policyPermissions()).containsExactly("wr_page.read");
+      assertThat(attributes.getString("qqq.io/policy")).isEqualTo("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"wr_page\"]}]}");
+      assertThat(PolicyTestSupport.names(AuthentikActionUtil.forBackend(config.getApiBackendName()).groupGraph().byPk(pk).policy())).containsExactly("wr_page.read");
 
-      AuthentikAdmin.AdminResult cleared = run(AdminRequest.of(AdminAction.SAVE_POLICY, pk, "contract test").with(AuthentikAdmin.POLICY_DOCUMENT, ""));
+      AuthentikAdmin.AdminResult cleared = savePolicy(pk, "");
       assertThat(cleared.ok()).as(cleared.message()).isTrue();
       assertThat(admin.get("/core/groups/" + pk + "/").json().getJSONObject("attributes").has("qqq.io/policy")).isFalse();
    }
@@ -544,6 +545,17 @@ class QbitWriteContractIT
       {
          return (false);
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Save Policy with the fingerprint of the group as it is now (required).
+    *******************************************************************************/
+   private AuthentikAdmin.AdminResult savePolicy(String pk, String document) throws Exception
+   {
+      String fingerprint = com.kingsrook.qbits.authentik.admin.AuthentikSafety.groupFingerprint(admin.get("/core/groups/" + pk + "/").json());
+      return (run(AdminRequest.of(AdminAction.SAVE_POLICY, pk, "contract test").with(AuthentikAdmin.POLICY_DOCUMENT, document).with("expectedFingerprint", fingerprint)));
    }
 
 }

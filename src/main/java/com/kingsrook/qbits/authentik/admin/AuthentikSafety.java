@@ -141,7 +141,7 @@ public final class AuthentikSafety
    {
       List<Integer> members = new ArrayList<>(node.memberPks());
       members.remove(Integer.valueOf(userPk));
-      return (new GroupGraph.Node(node.pk(), node.name(), node.ownSuperuser(), node.parentPks(), node.permissions(), node.appAccess(), members, node.malformed(), node.policyPermissions()));
+      return (new GroupGraph.Node(node.pk(), node.name(), node.ownSuperuser(), node.parentPks(), node.permissions(), node.appAccess(), members, node.malformed(), node.policy()));
    }
 
 
@@ -151,7 +151,7 @@ public final class AuthentikSafety
     *******************************************************************************/
    public static GroupGraph.Node withPermissions(GroupGraph.Node node, List<String> permissions, List<String> appAccess)
    {
-      return (new GroupGraph.Node(node.pk(), node.name(), node.ownSuperuser(), node.parentPks(), permissions, appAccess, node.memberPks(), node.malformed(), node.policyPermissions()));
+      return (new GroupGraph.Node(node.pk(), node.name(), node.ownSuperuser(), node.parentPks(), permissions, appAccess, node.memberPks(), node.malformed(), node.policy()));
    }
 
 
@@ -161,7 +161,17 @@ public final class AuthentikSafety
     *******************************************************************************/
    public static GroupGraph.Node withParents(GroupGraph.Node node, List<String> parentPks)
    {
-      return (new GroupGraph.Node(node.pk(), node.name(), node.ownSuperuser(), parentPks, node.permissions(), node.appAccess(), node.memberPks(), node.malformed(), node.policyPermissions()));
+      return (new GroupGraph.Node(node.pk(), node.name(), node.ownSuperuser(), parentPks, node.permissions(), node.appAccess(), node.memberPks(), node.malformed(), node.policy()));
+   }
+
+
+
+   /*******************************************************************************
+    ** A copy of a node with other policy rules (to simulate saving a policy).
+    *******************************************************************************/
+   public static GroupGraph.Node withPolicy(GroupGraph.Node node, com.kingsrook.qbits.authentik.policy.PolicyRules rules)
+   {
+      return (new GroupGraph.Node(node.pk(), node.name(), node.ownSuperuser(), node.parentPks(), node.permissions(), node.appAccess(), node.memberPks(), node.malformed(), rules));
    }
 
 
@@ -215,13 +225,24 @@ public final class AuthentikSafety
     *******************************************************************************/
    public static String groupFingerprint(JSONObject group)
    {
+      return (groupFingerprint(group, null));
+   }
+
+
+
+   /*******************************************************************************
+    ** The fingerprint including the configured policy attribute even when it is
+    ** outside qqq.io/ (a custom attribute): a change there is noticed too.
+    *******************************************************************************/
+   public static String groupFingerprint(JSONObject group, String policyAttribute)
+   {
       JSONObject         attributes = group.optJSONObject("attributes");
       Map<String, Object> qqq        = new java.util.TreeMap<>();
       if(attributes != null)
       {
          for(String key : attributes.keySet())
          {
-            if(key.startsWith(AuthentikJson.QQQ_ATTRIBUTE_PREFIX))
+            if(key.startsWith(AuthentikJson.QQQ_ATTRIBUTE_PREFIX) || key.equals(policyAttribute))
             {
                qqq.put(key, String.valueOf(attributes.get(key)));
             }
