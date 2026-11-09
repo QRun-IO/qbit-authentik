@@ -48,6 +48,28 @@ import static org.assertj.core.api.Assertions.assertThat;
  *******************************************************************************/
 class AuthentikGroupPermissionMapperTest
 {
+   /*******************************************************************************
+    ** The test names these policies grant exist in the universe (a grant of a
+    ** name that does not exist is dropped), declared the way a host does.
+    *******************************************************************************/
+   @org.junit.jupiter.api.BeforeEach
+   void declareNames()
+   {
+      com.kingsrook.qbits.authentik.policy.PolicyPermissions.registerHostPermissions(names -> java.util.List.of("cms_page.read", "other.edit"));
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   @org.junit.jupiter.api.AfterEach
+   void forgetNames()
+   {
+      com.kingsrook.qbits.authentik.policy.PolicyPermissions.clearRegisteredHostPermissions();
+   }
+
+
    private QInstance           qInstance;
    private AuthentikQBitConfig config;
 
@@ -360,7 +382,7 @@ class AuthentikGroupPermissionMapperTest
    @Test
    void policyClaimIsAdded()
    {
-      String policy = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}]}";
+      String policy = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}]}";
       Map<String, Object> ctx = context("someone@example.test", new JSONArray());
       ctx.put("idToken", new JSONObject().put("qqq_policy", policy));
       QSession session = new QSession();
@@ -371,6 +393,29 @@ class AuthentikGroupPermissionMapperTest
       QSession denied = new QSession();
       new AuthentikGroupPermissionMapper().customizeSession(qInstance, denied, ctx);
       assertThat(denied.getPermissions()).doesNotContain("cms_page.read");
+   }
+
+
+
+   /*******************************************************************************
+    ** A Deny in the claim wins over the Allow in the same claim, and an invalid
+    ** claim grants no policy permissions at all.
+    *******************************************************************************/
+   @Test
+   void claimDenyWinsAndInvalidClaimVoids()
+   {
+      String head = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[";
+      String allow = "{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}";
+      String deny = "{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"cms_page\"]}";
+      String bad = "{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"bad name\"]}";
+      for(String statements : List.of(allow + "," + deny, allow + "," + bad))
+      {
+         Map<String, Object> ctx = context("someone@example.test", new JSONArray());
+         ctx.put("idToken", new JSONObject().put("qqq_policy", head + statements + "]}"));
+         QSession session = new QSession();
+         new AuthentikGroupPermissionMapper().customizeSession(qInstance, session, ctx);
+         assertThat(session.getPermissions()).doesNotContain("cms_page.read");
+      }
    }
 
 

@@ -33,6 +33,7 @@ import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qbits.authentik.policy.PolicyGenerator;
 import com.kingsrook.qbits.authentik.policy.PolicyParser;
 import com.kingsrook.qbits.authentik.policy.PolicyPermissions;
+import com.kingsrook.qbits.authentik.policy.PolicyTestSupport;
 import com.kingsrook.qbits.authentik.permissions.AccessComparison;
 import com.kingsrook.qbits.authentik.permissions.AuthentikGroupPermissionMapper;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
@@ -69,8 +70,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *******************************************************************************/
 class PolicyEditorTest
 {
-   private static final String FULL_ACCESS = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"*\"],\"Resource\":[\"*\"]}]}";
-   private static final String PAGE_READ_EDIT = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"cms_page\"]}]}";
+   private static final String FULL_ACCESS = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"*\"],\"Resource\":[\"*\"]}]}";
+   private static final String PAGE_READ_EDIT = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"cms_page\"]}]}";
 
    private AdminTestSupport t;
 
@@ -109,6 +110,61 @@ class PolicyEditorTest
       assertThat(save(group, FULL_ACCESS).message()).contains("do not hold yourself");
       assertThat(save(group, PAGE_READ_EDIT).ok()).isTrue();
       assertThat(PolicyEditorWidget.load(t.config, t.authentik.pk(group)).getFullAccess()).isFalse();
+   }
+
+
+
+   /*******************************************************************************
+    ** Adding a Deny needs no grants; removing it is a grant (the operator must hold
+    ** what it withheld); a Deny that matches nothing is refused at save; removing
+    ** a person from the group that carries it is the same grant.
+    *******************************************************************************/
+   @Test
+   void denyIsFreeToAddAndRemovingItIsAGrant() throws Exception
+   {
+      String group = "kof-website-analysts";
+      String deny  = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"cms_page\"]}]}";
+      String none  = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[]}";
+      t.config.withHostPermissionSource((email, groups) -> Set.of());
+
+      AuthentikAdmin.AdminResult added = save(group, deny);
+      assertThat(added.ok()).as(added.message()).isTrue();
+      assertThat(PolicyEditorWidget.load(t.config, t.authentik.pk(group)).getDenied()).containsExactly("cms_page: all actions");
+      assertThat(t.authentik.groupByName(group).getJSONObject("attributes").getString("qqq.io/policy")).contains("\"Effect\":\"Deny\"");
+
+      assertThat(save(group, none).message()).as("removing a Deny is a grant").contains("do not hold yourself", "cms_page.delete");
+      assertThat(t.authentik.groupByName(group).getJSONObject("attributes").getString("qqq.io/policy")).contains("\"Effect\":\"Deny\"");
+
+      Set<String> all = PolicyPermissions.allPermissions(t.qInstance, t.admin().getUtil().getRuntime().getPermissionCatalog());
+      t.config.withHostPermissionSource((email, groups) -> all);
+      assertThat(save(group, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"zzz_*\"]}]}")
+         .message()).contains("matches nothing");
+      assertThat(save(group, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"cms_pgae\"]}]}")
+         .message()).contains("matches nothing");
+      assertThat(save(group, none).ok()).isTrue();
+   }
+
+
+
+   /*******************************************************************************
+    ** Taking a person out of the group that carries a Deny releases what it
+    ** withheld, so it needs the same grants.
+    *******************************************************************************/
+   @Test
+   void removingAMemberFromADenyGroupIsAGrant() throws Exception
+   {
+      String group = "kof-website-publishers";
+      String deny  = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"cms_page\"]}]}";
+      t.authentik.user(8, "member8", "member8@example.test", "internal", true, group);
+      t.config.withHostPermissionSource((email, groups) -> Set.of());
+      assertThat(save(group, deny).ok()).isTrue();
+      AuthentikAdmin.AdminResult refused = t.admin().execute(AdminRequest.of(AdminAction.REMOVE_MEMBER, t.authentik.pk(group) + ":8", "because"));
+      assertThat(refused.message()).contains("withholds permissions you do not hold yourself", "cms_page.delete");
+      assertThat(t.authentik.groupNamesOf(8)).contains(group);
+
+      Set<String> all = PolicyPermissions.allPermissions(t.qInstance, t.admin().getUtil().getRuntime().getPermissionCatalog());
+      t.config.withHostPermissionSource((email, groups) -> all);
+      assertThat(t.admin().execute(AdminRequest.of(AdminAction.REMOVE_MEMBER, t.authentik.pk(group) + ":8", "because")).ok()).isTrue();
    }
 
 
@@ -220,7 +276,7 @@ class PolicyEditorTest
          assertThat(widget.getDocumentProblem()).isNull();
          assertThat(widget.getChangedInAuthentik()).isFalse();
          assertThat(save("kof-website-publishers", document).noChange()).isTrue();
-         assertThat(t.admin().getUtil().groupGraph().byName("kof-website-publishers").policyPermissions()).containsExactly("cms_page.analyze");
+         assertThat(PolicyTestSupport.names(t.admin().getUtil().groupGraph().byName("kof-website-publishers").policy())).containsExactly("cms_page.analyze");
          assertThat(AccessComparison.run(t.config, t.admin().getUtil(), t.admin().getUtil().getRuntime().getPermissionCatalog()))
             .anyMatch(row -> row.username().equals("operator") && row.after().contains("cms_page.analyze"));
 
@@ -250,7 +306,7 @@ class PolicyEditorTest
       JSONObject attributes = t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes");
       assertThat(attributes.getString("note")).isEqualTo("set in the Authentik UI");
       assertThat(attributes.getString("qqq.io/policy")).isEqualTo(PolicyGenerator.toCompact(PolicyGenerator.canonical(PAGE_READ_EDIT, PolicyFormat.DEFAULT)));
-      assertThat(PolicyParser.parse(attributes.get("qqq.io/policy"), PolicyFormat.DEFAULT)).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(attributes.get("qqq.io/policy"), PolicyFormat.DEFAULT))).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
 
       List<QRecord> rows = policyRows();
       assertThat(rows).hasSize(1);
@@ -263,7 +319,7 @@ class PolicyEditorTest
       // the effective permissions of the group now include them //
       //////////////////////////////////////////////////////////////
       t.admin().getUtil().getRuntime().invalidateCache();
-      assertThat(t.admin().getUtil().groupGraph().byName("kof-website-analysts").policyPermissions()).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
+      assertThat(PolicyTestSupport.names(t.admin().getUtil().groupGraph().byName("kof-website-analysts").policy())).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
 
       ///////////////////////////////////////////////////////////////////
       // saving it again is no change; removing it drops the attribute //
@@ -285,9 +341,9 @@ class PolicyEditorTest
    @Test
    void refusals() throws Exception
    {
-      assertThat(save("kof-website-analysts", "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}]}").message())
-         .contains("not valid").contains("Deny");
-      assertThat(save("kof-website-analysts", "{\"PolicySpec\":\"other\",\"PolicyVersion\":\"1.0.0\"}").message()).contains("PolicySpec");
+      assertThat(save("kof-website-analysts", "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Maybe\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}]}").message())
+         .contains("not valid").contains("Effect");
+      assertThat(save("kof-website-analysts", "{\"PolicySpec\":\"other\",\"PolicyVersion\":\"1.1.0\"}").message()).contains("PolicySpec");
       assertThat(save("kof-website-analysts", PAGE_READ_EDIT.replace("cms_page", "no_such_table")).message()).contains("not permissions of this app").contains("no_such_table.read");
       assertThat(save("kof-website-analysts", PAGE_READ_EDIT.replace("\"edit\"", "\"delete\"")).message()).contains("do not hold yourself").contains("cms_page.delete");
       assertThat(save("authentik Admins", PAGE_READ_EDIT).message()).contains("Superuser groups");
@@ -309,10 +365,10 @@ class PolicyEditorTest
    @Test
    void keptUnknownsAndInvalidStoredDocuments() throws Exception
    {
-      String withGone = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"gone_table\"]}]}";
+      String withGone = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"gone_table\"]}]}";
       t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").put("qqq.io/policy", withGone);
       AdminPlan plan = t.admin().plan(AdminRequest.of(AdminAction.SAVE_POLICY, t.authentik.pk("kof-website-analysts"), "because")
-         .with(AuthentikAdmin.POLICY_DOCUMENT, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"gone_table\",\"cms_page\"]}]}"));
+         .with(AuthentikAdmin.POLICY_DOCUMENT, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"gone_table\",\"cms_page\"]}]}"));
       assertThat(plan.isRunnable()).as(plan.getMessage()).isTrue();
       assertThat(plan.getNotes()).anyMatch(n -> n.startsWith("Adds: cms_page.read")).anyMatch(n -> n.contains("Kept although") && n.contains("gone_table.read"));
 
@@ -394,7 +450,7 @@ class PolicyEditorTest
       input.setStartAfterStep("review");
       output = new RunProcessAction().execute(input);
       assertThat(output.getException()).isEmpty();
-      assertThat(PolicyParser.parse(t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").get("qqq.io/policy"), PolicyFormat.DEFAULT))
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(t.authentik.groupByName("kof-website-analysts").getJSONObject("attributes").get("qqq.io/policy"), PolicyFormat.DEFAULT)))
          .containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
 
       ////////////////////////////////////////////////////////

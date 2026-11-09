@@ -28,10 +28,15 @@ entries:
         import json
 
         spec = "qqq-iam"
-        version = "1.0.0"
+        version = "1.1.0"
         attribute = "qqq.io/policy"
 
+        # One invalid document of ours voids the WHOLE claim (the qbit rejects the
+        # claim and the user gets nothing): with Deny in the format, skipping a bad
+        # group could drop a Deny while other groups' Allow statements survive.
+        # Only a document that declares another spec is skipped; it is not ours.
         statements = []
+        bad = False
         for group in request.user.all_groups():
             raw = (group.attributes or {}).get(attribute)
             if raw is None or raw == "":
@@ -39,13 +44,19 @@ entries:
             try:
                 document = json.loads(raw) if isinstance(raw, str) else raw
             except (ValueError, TypeError):
-                continue
+                bad = True
+                break
             if not isinstance(document, dict):
-                continue
-            if document.get("PolicySpec") != spec or document.get("PolicyVersion") != version:
+                bad = True
+                break
+            if document.get("PolicySpec") != spec:
                 continue
             found = document.get("Statement")
-            if isinstance(found, list):
-                statements.extend(found)
+            if document.get("PolicyVersion") != version or not isinstance(found, list):
+                bad = True
+                break
+            statements.extend(found)
 
+        if bad:
+            return {"qqq_policy": json.dumps({"PolicySpec": spec, "PolicyVersion": "invalid", "Statement": []})}
         return {"qqq_policy": json.dumps({"PolicySpec": spec, "PolicyVersion": version, "Statement": statements})}

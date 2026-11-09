@@ -147,17 +147,17 @@ class PolicyFeaturePermissionsTest
    void parserValidatesFeaturesPerResource() throws Exception
    {
       PolicyCatalog catalog = PolicyCatalog.of(instance());
-      assertThat(PolicyParser.parseStrict(document(List.of("read", "analyze"), "person"), FORMAT, catalog).permissions())
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(document(List.of("read", "analyze"), "person"), FORMAT, catalog).rules()))
          .containsExactly("person.analyze", "person.read");
-      assertThat(PolicyParser.parse(document(List.of("analyze"), "person", "gate"), FORMAT, catalog)).containsExactly("gate.analyze", "person.analyze");
-      assertThat(PolicyParser.parse(document(List.of("comment", "write"), "legacy"), FORMAT, catalog)).containsExactly("legacy.comment", "legacy.write");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(List.of("analyze"), "person", "gate"), FORMAT, catalog))).containsExactly("gate.analyze", "person.analyze");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(List.of("comment", "write"), "legacy"), FORMAT, catalog))).containsExactly("legacy.comment", "legacy.write");
       assertThatThrownBy(() -> PolicyParser.parseStrict(document(List.of("mystery"), "person"), FORMAT, catalog))
          .hasMessage("Statement 1: unknown action \"mystery\"");
-      assertThat(PolicyParser.parse(document(List.of("analyze"), "person", "legacy"), FORMAT, catalog)).isEmpty();
-      assertThat(PolicyParser.parse(document(List.of("analyze"), "gone"), FORMAT, catalog)).isEmpty();
-      assertThat(PolicyParser.parse(document(List.of("analyze")), FORMAT, catalog)).isEmpty();
-      assertThat(PolicyParser.parse(document(List.of("Analyze"), "person"), FORMAT, catalog)).isEmpty();
-      assertThat(PolicyParser.parse(document(List.of("analyze"), "person"), FORMAT)).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(List.of("analyze"), "person", "legacy"), FORMAT, catalog))).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(List.of("analyze"), "gone"), FORMAT, catalog))).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(List.of("analyze")), FORMAT, catalog))).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(List.of("Analyze"), "person"), FORMAT, catalog))).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(List.of("analyze"), "person"), FORMAT))).isEmpty();
    }
 
 
@@ -169,9 +169,9 @@ class PolicyFeaturePermissionsTest
    void wildcardDoesNotGrantFeatures()
    {
       PolicyCatalog catalog = PolicyCatalog.of(instance());
-      assertThat(PolicyParser.parse(document(List.of("*"), "person"), FORMAT, catalog))
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(List.of("*"), "person"), FORMAT, catalog)))
          .containsExactlyInAnyOrder("person.hasAccess", "person.read", "person.insert", "person.edit", "person.delete");
-      assertThat(PolicyParser.parse(document(List.of("*", "analyze"), "person"), FORMAT, catalog)).hasSize(6).contains("person.analyze").doesNotContain("person.comment");
+      assertThat(PolicyTestSupport.names(PolicyParser.parse(document(List.of("*", "analyze"), "person"), FORMAT, catalog))).hasSize(6).contains("person.analyze").doesNotContain("person.comment");
    }
 
 
@@ -186,16 +186,19 @@ class PolicyFeaturePermissionsTest
       List<String> permissions = List.of("person.comment", "person.read", "person.analyze", "gate.analyze");
       JSONObject generated = PolicyGenerator.generate(permissions, FORMAT, catalog);
       String compact = PolicyGenerator.toCompact(generated);
-      assertThat(compact).isEqualTo("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":["
+      assertThat(compact).isEqualTo("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":["
          + "{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"person\"]},"
          + "{\"Effect\":\"Allow\",\"Action\":[\"analyze\"],\"Resource\":[\"gate\",\"person\"]},"
          + "{\"Effect\":\"Allow\",\"Action\":[\"comment\"],\"Resource\":[\"person\"]}]}");
-      assertThat(PolicyParser.parseStrict(compact, FORMAT, catalog).permissions()).containsExactlyInAnyOrderElementsOf(permissions);
-      assertThat(PolicyParser.parseStrict(PolicyGenerator.toPretty(generated), FORMAT, catalog).permissions()).containsExactlyInAnyOrderElementsOf(permissions);
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(compact, FORMAT, catalog).rules())).containsExactlyInAnyOrderElementsOf(permissions);
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(PolicyGenerator.toPretty(generated), FORMAT, catalog).rules())).containsExactlyInAnyOrderElementsOf(permissions);
       assertThat(PolicyGenerator.toCompact(PolicyGenerator.canonical(PolicyGenerator.toPretty(generated), FORMAT, catalog))).isEqualTo(compact);
       assertThat(PolicyStore.fingerprint(compact, FORMAT, catalog)).isEqualTo(PolicyStore.fingerprint(PolicyGenerator.toPretty(generated), FORMAT, catalog));
-      assertThatThrownBy(() -> PolicyGenerator.generate(List.of("person.mystery"), FORMAT, catalog)).hasMessageContaining("unknown action \"mystery\"");
-      assertThatThrownBy(() -> PolicyGenerator.generate(List.of("legacy.analyze"), FORMAT, catalog)).hasMessageContaining("unknown action \"analyze\"");
+      ///////////////////////////////////////////////////////////////////////////
+      // a name that is not a registered feature is written as a named permission //
+      ///////////////////////////////////////////////////////////////////////////
+      assertThat(PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("person.mystery"), FORMAT, catalog))).contains("\"Permission\":[\"person.mystery\"]");
+      assertThat(PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("legacy.analyze"), FORMAT, catalog))).contains("\"Permission\":[\"legacy.analyze\"]");
       List<String> standard = List.of("person.read", "person.edit", "gate.hasAccess");
       assertThat(PolicyGenerator.toCompact(PolicyGenerator.generate(standard, FORMAT, catalog))).isEqualTo(PolicyGenerator.toCompact(PolicyGenerator.generate(standard, FORMAT)));
    }

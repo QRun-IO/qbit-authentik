@@ -24,6 +24,7 @@ import com.kingsrook.qbits.authentik.RequiresDockerCondition;
 import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qbits.authentik.policy.PolicyGenerator;
 import com.kingsrook.qbits.authentik.policy.PolicyParser;
+import com.kingsrook.qbits.authentik.policy.PolicyTestSupport;
 import com.kingsrook.qbits.authentik.policy.PolicyPermissions;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -122,7 +123,7 @@ class PolicyClaimMappingIT
       String parent = group("policy-parent", null, PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("contentApp.hasAccess"), format)));
       String child  = group("policy-child", parent, PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("cms_page.read", "cms_page.edit"), format)));
       group("policy-object", null, PolicyGenerator.generate(List.of("objectAttr.read"), format));
-      group("policy-other-spec", null, PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("ignored.read"), new PolicyFormat("other", "1.0.0", "x", "y"))));
+      group("policy-other-spec", null, PolicyGenerator.toCompact(PolicyGenerator.generate(List.of("ignored.read"), new PolicyFormat("other", "1.1.0", "x", "y"))));
 
       int member = user("policy.member", child);
       admin.post("/core/groups/" + admin.groupPk("policy-object") + "/add_user/", new JSONObject().put("pk", member));
@@ -144,6 +145,6 @@ class PolicyClaimMappingIT
    void userWithoutPoliciesGetsAnEmptyDocument() throws Exception
    {
       JSONObject claims = claimsFor(user("policy.nobody", null));
-      assertThat(PolicyParser.parseStrict(claims.get("qqq_policy"), PolicyFormat.DEFAULT).permissions()).isEmpty();
+      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(claims.get("qqq_policy"), PolicyFormat.DEFAULT).rules())).isEmpty();
    }
 }

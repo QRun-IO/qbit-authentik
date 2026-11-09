@@ -35,6 +35,28 @@ import static org.assertj.core.api.Assertions.assertThat;
  *******************************************************************************/
 class AuthentikPolicyClaimMapperTest
 {
+   /*******************************************************************************
+    ** The test names these policies grant exist in the universe (a grant of a
+    ** name that does not exist is dropped), declared the way a host does.
+    *******************************************************************************/
+   @org.junit.jupiter.api.BeforeEach
+   void declareNames()
+   {
+      com.kingsrook.qbits.authentik.policy.PolicyPermissions.registerHostPermissions(names -> java.util.List.of("cms_page.read", "other.edit"));
+   }
+
+
+
+   /*******************************************************************************
+    **
+    *******************************************************************************/
+   @org.junit.jupiter.api.AfterEach
+   void forgetNames()
+   {
+      com.kingsrook.qbits.authentik.policy.PolicyPermissions.clearRegisteredHostPermissions();
+   }
+
+
    private static final String READ_PAGE = document(statement("Allow", List.of("read"), List.of("cms_page"))).toString();
 
 
@@ -116,7 +138,7 @@ class AuthentikPolicyClaimMapperTest
    @Test
    void customFormat()
    {
-      PolicyFormat custom = new PolicyFormat("acme-iam", "1.0.0", "policies", "policies");
+      PolicyFormat custom = new PolicyFormat("acme-iam", "1.1.0", "policies", "policies");
       String       doc    = new JSONObject(READ_PAGE).put("PolicySpec", "acme-iam").toString();
 
       QSession session = run(new AuthentikPolicyClaimMapper().withFormat(custom), Map.of("idToken", Map.of("policies", doc)));

@@ -58,7 +58,7 @@ class PolicyGraphTest
    {
       String parentPolicy = document(statement("Allow", List.of("hasAccess"), List.of("contentApp"))).toString();
       JSONObject childPolicy = document(statement("Allow", List.of("read", "edit"), List.of("cms_page")));
-      String broken = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.0.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"x\"]}]}";
+      String broken = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Maybe\",\"Action\":[\"read\"],\"Resource\":[\"x\"]}]}";
 
       GroupGraph graph = GroupGraph.fromGroups(List.of(
          group("parent", List.of(), parentPolicy, "qqq.io/policy"),
@@ -66,17 +66,19 @@ class PolicyGraphTest
          group("broken", List.of("parent"), broken, "qqq.io/policy"),
          group("empty", List.of(), "", "qqq.io/policy")));
 
-      assertThat(graph.byPk("child").policyPermissions()).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
-      assertThat(graph.byPk("broken").policyPermissions()).isEmpty();
-      assertThat(graph.byPk("broken").malformed()).anyMatch(m -> m.startsWith("qqq.io/policy: ") && m.contains("Deny"));
+      assertThat(PolicyTestSupport.names(graph.byPk("child").policy())).containsExactlyInAnyOrder("cms_page.read", "cms_page.edit");
+      assertThat(PolicyTestSupport.names(graph.byPk("broken").policy())).isEmpty();
+      assertThat(graph.byPk("broken").malformed()).anyMatch(m -> m.startsWith("qqq.io/policy: ") && m.contains("Effect"));
       assertThat(graph.byPk("empty").malformed()).isEmpty();
 
-      EffectivePermissionResolver resolver = new EffectivePermissionResolver(graph, null);
+      EffectivePermissionResolver resolver = new EffectivePermissionResolver(graph, null, null, PolicyUniverse.of(List.of("contentApp.hasAccess", "cms_page.read", "cms_page.edit")));
       EffectivePermissionResolver.Resolution child = resolver.resolveGroups(List.of("child"));
       assertThat(child.sessionPermissions()).containsExactlyInAnyOrder("contentApp.hasAccess", "cms_page.read", "cms_page.edit");
       assertThat(child.grantedBy().get("contentApp.hasAccess")).containsExactly("parent");
 
-      assertThat(resolver.resolveGroups(List.of("broken")).sessionPermissions()).as("the broken group grants nothing; its parent still does").containsExactly("contentApp.hasAccess");
+      assertThat(resolver.resolveGroups(List.of("broken")).sessionPermissions()).as("an invalid policy voids the user: not even the parent's grant survives").isEmpty();
+      assertThat(resolver.resolveGroups(List.of("broken")).voided()).isTrue();
+      assertThat(resolver.resolveGroups(List.of("child", "broken")).sessionPermissions()).as("one bad group voids every group of the user").isEmpty();
    }
 
 
@@ -101,10 +103,10 @@ class PolicyGraphTest
    @Test
    void customFormat()
    {
-      PolicyFormat custom = new PolicyFormat("acme-iam", "1.0.0", "policies", "policies");
+      PolicyFormat custom = new PolicyFormat("acme-iam", "1.1.0", "policies", "policies");
       String       doc    = document(statement("Allow", List.of("read"), List.of("order"))).put("PolicySpec", "acme-iam").toString();
       GroupGraph   graph  = GroupGraph.fromGroups(List.of(group("g", List.of(), doc, "policies")), custom);
-      assertThat(graph.byPk("g").policyPermissions()).containsExactly("order.read");
-      assertThat(GroupGraph.fromGroups(List.of(group("g", List.of(), doc, "policies"))).byPk("g").policyPermissions()).as("default attribute is qqq.io/policy").isEmpty();
+      assertThat(PolicyTestSupport.names(graph.byPk("g").policy())).containsExactly("order.read");
+      assertThat(PolicyTestSupport.names(GroupGraph.fromGroups(List.of(group("g", List.of(), doc, "policies"))).byPk("g").policy())).as("default attribute is qqq.io/policy").isEmpty();
    }
 }
