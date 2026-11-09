@@ -65,10 +65,31 @@ public final class PolicyPermissions
    /*******************************************************************************
     ** The permissions granted by the policy claim in these token claims; none
     ** when the claim is missing or invalid (fail closed).
+    **
+    ** @deprecated a plain set cannot tell void from absent or carry a Deny to the
+    **             host's other sources; use resultFromClaims(...).apply(others)
     *******************************************************************************/
+   @Deprecated
    public static Set<String> fromClaims(JSONObject claims, PolicyFormat format)
    {
       return (fromClaims(claims, format, null));
+   }
+
+
+
+   /*******************************************************************************
+    ** The typed result of the policy claim: the rules (void when the claim is
+    ** invalid, empty when there is none) and what they grant now. Use apply() to
+    ** union the host's own permissions so a Deny cannot be bypassed.
+    *******************************************************************************/
+   public static PolicyResult resultFromClaims(JSONObject claims, PolicyFormat format, PolicyCatalog catalog)
+   {
+      PolicyRules rules = rulesFromClaims(claims, format, catalog);
+      if(rules.isVoid() || rules.isEmpty())
+      {
+         return (PolicyResult.of(rules, () -> Set.of()));
+      }
+      return (PolicyResult.of(rules, universe(instanceOf(catalog), Set.of())));
    }
 
 
@@ -78,6 +99,7 @@ public final class PolicyPermissions
     ** Allow expansions minus Deny coverage, expanded against the live instance
     ** now. None when the claim is missing or invalid (fail closed).
     *******************************************************************************/
+   @Deprecated
    public static Set<String> fromClaims(JSONObject claims, PolicyFormat format, PolicyCatalog catalog)
    {
       PolicyRules rules = rulesFromClaims(claims, format, catalog);
@@ -230,9 +252,17 @@ public final class PolicyPermissions
     *******************************************************************************/
    private static void addNames(Set<String> target, Collection<String> names)
    {
-      if(names != null)
+      if(names == null)
       {
-         names.stream().filter(n -> n != null && !n.isBlank()).forEach(target::add);
+         return;
+      }
+      for(String name : names)
+      {
+         if(name == null || !PolicyParser.PERMISSION_PATTERN.matcher(name).matches())
+         {
+            throw (new IllegalArgumentException("A host permission name must be dot-separated segments of [A-Za-z0-9_-] (a name was null, blank or malformed)"));
+         }
+         target.add(name);
       }
    }
 

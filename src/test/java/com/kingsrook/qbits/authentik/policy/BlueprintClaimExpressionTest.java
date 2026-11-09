@@ -1,0 +1,224 @@
+/*
+ * Copyright 2026 Kingsrook, LLC
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.kingsrook.qbits.authentik.policy;
+
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Test;
+import static org.assertj.core.api.Assertions.assertThat;
+
+
+/*******************************************************************************
+ ** Runs the example claim blueprint's Python expression (the one Authentik
+ ** executes) against crafted group attributes, then feeds the claim it emits
+ ** to the real parser. Skipped when no python interpreter is installed.
+ **
+ ** Known difference: the parser reads JSON with org.json (lenient syntax, last
+ ** duplicate key wins) and the blueprint with Python's json (strict syntax;
+ ** the blueprint rejects duplicate keys). A document only one of them accepts
+ ** voids the claim at the stricter side.
+ *******************************************************************************/
+class BlueprintClaimExpressionTest
+{
+   private static final PolicyFormat FORMAT = new PolicyFormat("qqq-iam", "1.1.0", "qqq.io/policy", "qqq_policy");
+
+   private static final String HARNESS = """
+      import json, sys
+      source = open(sys.argv[1], encoding="utf-8").read()
+      exec("def evaluate(request):\\n" + "".join("    " + line for line in source.splitlines(True)), globals())
+      class G:
+          def __init__(self, attributes):
+              self.attributes = attributes
+      class U:
+          def __init__(self, groups):
+              self.groups = groups
+          def all_groups(self):
+              return self.groups
+      class R:
+          def __init__(self, groups):
+              self.user = U(groups)
+      out = []
+      for case in json.load(sys.stdin):
+          out.append(evaluate(R([G({"qqq.io/policy": raw}) for raw in case])))
+      print(json.dumps(out))
+      """;
+
+
+
+   /*******************************************************************************
+    ** A statement list as a document text.
+    *******************************************************************************/
+   private static String document(String spec, String version, String statements)
+   {
+      return ("{\"PolicySpec\":" + (spec == null ? "null" : "\"" + spec + "\"") + ",\"PolicyVersion\":\"" + version + "\",\"Statement\":[" + statements + "]}");
+   }
+
+
+
+   /*******************************************************************************
+    ** Every document that does not carry exactly the configured spec, a supported
+    ** version and a clean statement list voids the claim; good documents merge.
+    *******************************************************************************/
+   @Test
+   void badDocumentsVoidTheClaim() throws Exception
+   {
+      String python = python();
+      Assumptions.assumeTrue(python != null, "no python interpreter");
+
+      String deny  = "{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"billing_*\"]}";
+      String allow = "{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"billing_invoice\"]}";
+      String good  = document("qqq-iam", "1.1.0", allow);
+
+      List<List<Object>> cases = new ArrayList<>();
+      List<String>       names = new ArrayList<>();
+      add(cases, names, "mistyped spec", good, document("qqq-iamm", "1.1.0", deny));
+      add(cases, names, "missing spec", good, document(null, "1.1.0", deny));
+      add(cases, names, "different case", good, document("QQQ-IAM", "1.1.0", deny));
+      add(cases, names, "trailing space", good, document("qqq-iam ", "1.1.0", deny));
+      add(cases, names, "wrong version", good, document("qqq-iam", "1.0.0", deny));
+      add(cases, names, "duplicate keys", good, "{\"PolicySpec\":\"x\",\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[" + deny + "]}");
+      add(cases, names, "unparsable", good, "{not json");
+      add(cases, names, "not an object", good, "[1,2]");
+      add(cases, names, "statement not a list", good, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":{}}");
+
+      JSONArray claims = run(python, cases);
+      for(int i = 0; i < names.size(); i++)
+      {
+         PolicyRules rules = PolicyParser.parse(claims.getJSONObject(i).get("qqq_policy"), FORMAT);
+         assertThat(rules.isVoid()).as(names.get(i)).isTrue();
+      }
+
+      List<List<Object>> valid = List.of(List.of(good, document("qqq-iam", "1.1.0", deny), new JSONObject(document("qqq-iam", "1.1.0", allow)).toMap()));
+      PolicyRules merged = PolicyParser.parse(run(python, valid).getJSONObject(0).get("qqq_policy"), FORMAT);
+      assertThat(merged.isVoid()).isFalse();
+      assertThat(merged.hasDeny()).isTrue();
+      assertThat(merged.denies("billing_invoice.read")).isTrue();
+   }
+
+
+
+   /*******************************************************************************
+    ** Adds a case: every document is an attribute value of one group.
+    *******************************************************************************/
+   private static void add(List<List<Object>> cases, List<String> names, String name, Object... documents)
+   {
+      names.add(name);
+      cases.add(List.of(documents));
+   }
+
+
+
+   /*******************************************************************************
+    ** The expression text of the blueprint, run once for all cases.
+    *******************************************************************************/
+   private static JSONArray run(String python, List<List<Object>> cases) throws IOException, InterruptedException
+   {
+      String yaml;
+      try(InputStream in = BlueprintClaimExpressionTest.class.getResourceAsStream("/blueprints/qqq-policy-claim.yaml"))
+      {
+         yaml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+      }
+      StringBuilder expression = new StringBuilder();
+      boolean       inside     = false;
+      for(String line : yaml.split("\\R", -1))
+      {
+         if(line.trim().equals("expression: |"))
+         {
+            inside = true;
+         }
+         else if(inside)
+         {
+            expression.append(line.length() >= 8 ? line.substring(8) : "").append("\n");
+         }
+      }
+      Path dir = Files.createTempDirectory("blueprint-claim");
+      try
+      {
+         Path source  = dir.resolve("expression.txt");
+         Path harness = dir.resolve("harness.py");
+         Files.writeString(source, expression.toString());
+         Files.writeString(harness, HARNESS);
+         Process process = new ProcessBuilder(python, "-I", harness.toString(), source.toString()).redirectErrorStream(true).start();
+         JSONArray input = new JSONArray();
+         for(List<Object> one : cases)
+         {
+            JSONArray group = new JSONArray();
+            one.forEach(group::put);
+            input.put(group);
+         }
+         process.getOutputStream().write(input.toString().getBytes(StandardCharsets.UTF_8));
+         process.getOutputStream().close();
+         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+         assertThat(process.waitFor(30, TimeUnit.SECONDS)).isTrue();
+         assertThat(process.exitValue()).as(output).isZero();
+         JSONArray claims = new JSONArray(output.trim());
+         JSONArray rs     = new JSONArray();
+         for(int i = 0; i < claims.length(); i++)
+         {
+            rs.put(new JSONObject().put("qqq_policy", new JSONObject(claims.getJSONObject(i).getString("qqq_policy")).toString()));
+         }
+         return (rs);
+      }
+      finally
+      {
+         try(var files = Files.list(dir))
+         {
+            for(Path file : files.toList())
+            {
+               Files.deleteIfExists(file);
+            }
+         }
+         Files.deleteIfExists(dir);
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A working python interpreter, or null.
+    *******************************************************************************/
+   private static String python()
+   {
+      for(String candidate : List.of("python3", "python"))
+      {
+         try
+         {
+            Process process = new ProcessBuilder(candidate, "--version").redirectErrorStream(true).start();
+            process.getInputStream().readAllBytes();
+            if(process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0)
+            {
+               return (candidate);
+            }
+         }
+         catch(IOException | InterruptedException e)
+         {
+            // try the next one
+         }
+      }
+      return (null);
+   }
+}

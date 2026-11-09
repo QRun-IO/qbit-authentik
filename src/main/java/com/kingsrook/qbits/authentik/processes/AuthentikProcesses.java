@@ -670,7 +670,7 @@ public final class AuthentikProcesses
                   output.addValue("username", user.optString("username"));
                   if(canSeeAttributes())
                   {
-                     output.addValue(AuthentikAdmin.OTHER_ATTRIBUTES, AuthentikAdmin.otherAttributes(user.optJSONObject("attributes")).toString(2));
+                     output.addValue(AuthentikAdmin.OTHER_ATTRIBUTES, AuthentikAdmin.otherAttributes(user.optJSONObject("attributes"), admin.getUtil().getRuntime().getConfig().getPolicyFormat().attribute()).toString(2));
                   }
                   output.addValue("name", user.optString("name"));
                   output.addValue("email", user.optString("email"));
@@ -688,7 +688,7 @@ public final class AuthentikProcesses
                   {
                      if(canSeeAttributes())
                      {
-                        output.addValue(AuthentikAdmin.OTHER_ATTRIBUTES, AuthentikAdmin.otherAttributes(group.optJSONObject("attributes")).toString(2));
+                        output.addValue(AuthentikAdmin.OTHER_ATTRIBUTES, AuthentikAdmin.otherAttributes(group.optJSONObject("attributes"), admin.getUtil().getRuntime().getConfig().getPolicyFormat().attribute()).toString(2));
                      }
                      output.addValue("name", group.optString("name"));
                      JSONArray parents = group.optJSONArray("parents_obj");

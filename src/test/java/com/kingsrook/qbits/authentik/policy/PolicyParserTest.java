@@ -107,7 +107,7 @@ class PolicyParserTest
    {
       assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(document(), FORMAT).rules())).isEmpty();
       assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(new JSONObject().put("PolicySpec", "qqq-iam").put("PolicyVersion", "1.1.0"), FORMAT).rules())).isEmpty();
-      assertThat(PolicyTestSupport.names(PolicyParser.parseStrict(document(statement("Allow", List.of(), List.of("a"))), FORMAT).rules())).isEmpty();
+      assertThatThrownBy(() -> PolicyParser.parseStrict(document(statement("Allow", List.of(), List.of("a"))), FORMAT)).hasMessageContaining("empty");
    }
 
 

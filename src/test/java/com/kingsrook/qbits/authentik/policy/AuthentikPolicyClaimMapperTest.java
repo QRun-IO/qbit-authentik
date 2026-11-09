@@ -118,15 +118,16 @@ class AuthentikPolicyClaimMapperTest
 
 
    /*******************************************************************************
-    ** Missing or invalid claims add nothing and keep what the session had.
+    ** A missing claim adds nothing and keeps what the session had; an INVALID claim
+    ** voids everything (a Deny might be in it), existing permissions included.
     *******************************************************************************/
    @Test
    void failsClosed()
    {
       assertThat(run(new AuthentikPolicyClaimMapper(), Map.of()).getPermissions()).containsExactly("existing.hasAccess");
       assertThat(run(new AuthentikPolicyClaimMapper(), null).getPermissions()).containsExactly("existing.hasAccess");
-      assertThat(run(new AuthentikPolicyClaimMapper(), Map.of("idToken", new JSONObject().put("qqq_policy", "{}"))).getPermissions()).containsExactly("existing.hasAccess");
-      assertThat(run(new AuthentikPolicyClaimMapper(), Map.of("idToken", new JSONObject().put("qqq_policy", "garbage"))).getPermissions()).containsExactly("existing.hasAccess");
+      assertThat(run(new AuthentikPolicyClaimMapper(), Map.of("idToken", new JSONObject().put("qqq_policy", "{}"))).getPermissions()).isEmpty();
+      assertThat(run(new AuthentikPolicyClaimMapper(), Map.of("idToken", new JSONObject().put("qqq_policy", "garbage"))).getPermissions()).isEmpty();
       assertThat(run(new AuthentikPolicyClaimMapper(), Map.of("idToken", "not claims")).getPermissions()).containsExactly("existing.hasAccess");
    }
 
@@ -172,4 +173,34 @@ class AuthentikPolicyClaimMapperTest
       run(mapper, Map.of("jwtPayloadJsonObject", new JSONObject().put("tenant", "t2")));
       assertThat(calls).containsExactly("t1:false", "t2:false");
    }
+
+
+
+
+   /*******************************************************************************
+    ** The session's own earlier permissions go through the Deny too, and the typed
+    ** result tells void from absent.
+    *******************************************************************************/
+   @Test
+   void denyAppliesToExistingSessionPermissions()
+   {
+      String deny = document(statement("Deny", List.of("read"), List.of("cms_page"))).toString();
+      QSession session = new QSession();
+      session.setPermissions(Set.of("existing.hasAccess", "cms_page.read"));
+      new AuthentikPolicyClaimMapper().customizeSession(null, session, Map.of("idToken", new JSONObject().put("qqq_policy", deny)));
+      assertThat(session.getPermissions()).containsExactly("existing.hasAccess");
+
+      JSONObject none = new JSONObject();
+      PolicyResult absent = PolicyPermissions.resultFromClaims(none, PolicyFormat.DEFAULT, null);
+      PolicyResult voided = PolicyPermissions.resultFromClaims(new JSONObject().put("qqq_policy", "garbage"), PolicyFormat.DEFAULT, null);
+      assertThat(absent.isAbsent()).isTrue();
+      assertThat(absent.isVoid()).isFalse();
+      assertThat(absent.apply(Set.of("a.read"))).containsExactly("a.read");
+      assertThat(voided.isVoid()).isTrue();
+      assertThat(voided.isAbsent()).isFalse();
+      assertThat(voided.apply(Set.of("a.read"))).isEmpty();
+      PolicyResult denied = PolicyPermissions.resultFromClaims(new JSONObject().put("qqq_policy", deny), PolicyFormat.DEFAULT, null);
+      assertThat(denied.apply(Set.of("cms_page.read", "cms_page.edit"))).containsExactly("cms_page.edit");
+   }
+
 }

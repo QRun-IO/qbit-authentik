@@ -55,10 +55,12 @@ public final class AccessComparison
 
 
    /*******************************************************************************
-    ** One person.
+    ** One person. removed excludes what a policy Deny deliberately takes away
+    ** (unless an invalid policy voided the person, which removes everything and
+    ** keeps the guard blocking); voided says an invalid policy voids their access.
     *******************************************************************************/
    public record Row(int pk, String username, String email, List<String> groups, Set<String> before, Set<String> after,
-                     Set<String> added, Set<String> removed, boolean guarded)
+                     Set<String> added, Set<String> removed, boolean guarded, boolean voided)
    {
    }
 
@@ -136,8 +138,13 @@ public final class AccessComparison
          added.removeAll(before);
          Set<String> removed = new TreeSet<>(before);
          removed.removeAll(after);
+         EffectivePermissionResolver.Resolution resolution = resolver.resolveGroups(groupPks);
+         if(!resolution.voided())
+         {
+            removed.removeIf(resolution.denials()::denies);
+         }
          boolean guarded = names.stream().anyMatch(n -> config.getCutoverGuardGroups() != null && config.getCutoverGuardGroups().contains(n));
-         rows.add(new Row(pk, user.optString("username"), email, names, before, after, added, removed, guarded));
+         rows.add(new Row(pk, user.optString("username"), email, names, before, after, added, removed, guarded, resolution.voided()));
       }
       return (rows);
    }
@@ -252,9 +259,11 @@ public final class AccessComparison
                + String.join(", ", config.getCutoverGuardGroups()) + " loses a permission).", Instant.now()));
          }
          List<String> names = failures.stream().map(Row::username).limit(5).toList();
+         long voided = failures.stream().filter(Row::voided).count();
          return (new State(Status.BLOCKED, "Policies are saved but NOT enforced at sign-in: the cut-over guard found " + failures.size() + " member(s) of "
             + String.join(", ", config.getCutoverGuardGroups()) + " who would lose permissions (" + String.join(", ", names)
-            + "). Sign-in keeps today's access until the policies cover it, or the owner overrides the guard.", Instant.now()));
+            + ")" + (voided == 0 ? "" : "; " + voided + " of them have an invalid policy that voids their access")
+            + ". Sign-in keeps today's access (Deny statements are not applied to it) until the policies cover it, or the owner overrides the guard.", Instant.now()));
       }
       catch(Exception e)
       {

@@ -33,6 +33,7 @@ import com.kingsrook.qbits.authentik.client.AuthentikRedactor;
 import com.kingsrook.qbits.authentik.policy.PolicyCatalog;
 import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qbits.authentik.policy.PolicyPermissions;
+import com.kingsrook.qbits.authentik.policy.PolicyResult;
 import com.kingsrook.qbits.authentik.policy.PolicyRules;
 import com.kingsrook.qbits.authentik.security.BootstrapOperators;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
@@ -125,6 +126,8 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
 
       Detailed    detailed    = resolveDetailed(qInstance, groups, sub, email, verified);
       Set<String> permissions = new TreeSet<>(detailed.floor());
+      boolean     enforced    = true;
+      PolicyRules denials     = detailed.denials();
 
       //////////////////////////////////////////////////////////////////////////
       // the policy claim (docs/POLICY-FORMAT.md) carries the same group data //
@@ -136,12 +139,14 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
       PolicyFormat     format  = runtime == null ? PolicyFormat.DEFAULT : runtime.getConfig().getPolicyFormat();
       PolicyCatalog    catalog = qInstance == null ? (runtime == null ? null : runtime.getPolicyCatalog()) : PolicyCatalog.of(qInstance);
       PolicyRules      claim   = PolicyPermissions.rulesFromClaims(PolicyPermissions.claimsWithPolicy(context, format), format, catalog);
-      if(claim.isVoid() || detailed.denials().isVoid())
+      boolean voided = claim.isVoid() || detailed.denials().isVoid();
+      if(voided)
       {
          LOG.warn("An invalid policy voids this user's policy grants", logPair("source", claim.isVoid() ? "token claim" : "group graph"));
       }
       else
       {
+         denials = PolicyRules.merge(List.of(claim.denialsOnly(), detailed.denials().denialsOnly()));
          Set<String> fromPolicies = new TreeSet<>(detailed.fromGroups());
          fromPolicies.addAll(claim.resolve(PolicyPermissions.universe(qInstance == null ? PolicyPermissions.instanceOf(catalog) : qInstance, Set.of())));
          fromPolicies.removeIf(permission -> claim.denies(permission) || detailed.denials().denies(permission));
@@ -167,6 +172,7 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
          {
             state = new AccessComparison.State(AccessComparison.Status.BLOCKED, "The cut-over guard could not run", java.time.Instant.now());
          }
+         enforced = state.enforced();
          if(!state.enforced())
          {
             Set<String> floor = new TreeSet<>(AccessComparison.staticPermissions(runtime.getConfig(), groups));
@@ -192,7 +198,21 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
       }
       if(qSession.getPermissions() != null)
       {
-         permissions.addAll(qSession.getPermissions());
+         ///////////////////////////////////////////////////////////////////////
+         // permissions an earlier customizer put on the session: while the    //
+         // policies are enforced a Deny removes them and an invalid policy    //
+         // voids them; while the cut-over guard blocks, nothing is subtracted //
+         ///////////////////////////////////////////////////////////////////////
+         Set<String> existing = new TreeSet<>(qSession.getPermissions());
+         if(enforced && voided)
+         {
+            existing.clear();
+         }
+         else if(enforced)
+         {
+            existing.removeIf(denials::denies);
+         }
+         permissions.addAll(existing);
       }
       qSession.setPermissions(permissions);
       com.kingsrook.qbits.authentik.security.AuthentikTokenScopes.apply(qInstance, qSession, claims);
@@ -329,13 +349,32 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
    /*******************************************************************************
     ** The permissions for a user's group names and token identity (sub, email,
     ** email_verified). Bootstrap operators are matched on immutable ids only.
+    **
+    ** @deprecated a plain set cannot tell void from absent or carry a Deny to the
+    **             host's other sources; use resolveResult(...).apply(others)
     *******************************************************************************/
+   @Deprecated
    public Set<String> resolve(QInstance qInstance, Collection<String> groupNames, String sub, String email, boolean emailVerified)
    {
       Detailed detailed = resolveDetailed(qInstance, groupNames, sub, email, emailVerified);
       Set<String> rs = new TreeSet<>(detailed.floor());
       rs.addAll(detailed.fromGroups());
       return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** The typed policy result for a user's groups: the Deny rules (void when a
+    ** policy is invalid or a group is not in the graph) and what the groups'
+    ** policies and qqq.io/permissions grant. The static and bootstrap floor is NOT
+    ** included; pass it, and the host's own service permissions, to
+    ** PolicyResult.apply so a Deny cannot be bypassed.
+    *******************************************************************************/
+   public PolicyResult resolveResult(QInstance qInstance, Collection<String> groupNames, String sub, String email, boolean emailVerified)
+   {
+      Detailed detailed = resolveDetailed(qInstance, groupNames, sub, email, emailVerified);
+      return (new PolicyResult(detailed.denials(), detailed.denials().isVoid() ? Set.of() : detailed.fromGroups()));
    }
 
 
@@ -386,10 +425,16 @@ public class AuthentikGroupPermissionMapper implements QAuthenticationModuleCust
          for(String name : groupNames)
          {
             GroupGraph.Node node = graph.byName(name);
-            if(node != null)
+            if(node == null)
             {
-               pks.add(node.pk());
+               ///////////////////////////////////////////////////////////////////
+               // a group the graph does not know may carry a Deny we cannot see: //
+               // void the policy grants rather than skip it                      //
+               ///////////////////////////////////////////////////////////////////
+               LOG.warn("A group of the user is not in the Authentik group graph; its policy cannot be read, so the user's policy grants are voided");
+               return (new Detailed(rs, new TreeSet<>(), PolicyRules.voided("a group of the user is not in the group graph")));
             }
+            pks.add(node.pk());
          }
          EffectivePermissionResolver.Resolution resolution = resolver.resolveGroups(pks);
          if(!resolution.unknown().isEmpty())

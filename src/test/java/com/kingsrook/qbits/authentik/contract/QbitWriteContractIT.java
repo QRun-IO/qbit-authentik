@@ -324,12 +324,12 @@ class QbitWriteContractIT
       String pk = admin.groupPk("wr-policy");
       String document = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"delete\"],\"Resource\":[\"wr_page\"]}]}";
 
-      AuthentikAdmin.AdminResult escalation = run(AdminRequest.of(AdminAction.SAVE_POLICY, pk, "contract test").with(AuthentikAdmin.POLICY_DOCUMENT, document));
+      AuthentikAdmin.AdminResult escalation = savePolicy(pk, document);
       assertThat(escalation.ok()).isFalse();
       assertThat(escalation.message()).contains("wr_page.delete");
 
       String allowed = document.replace(",\"delete\"", "");
-      AuthentikAdmin.AdminResult saved = run(AdminRequest.of(AdminAction.SAVE_POLICY, pk, "contract test").with(AuthentikAdmin.POLICY_DOCUMENT, allowed));
+      AuthentikAdmin.AdminResult saved = savePolicy(pk, allowed);
       assertThat(saved.ok()).as(saved.message()).isTrue();
 
       JSONObject attributes = admin.get("/core/groups/" + pk + "/").json().getJSONObject("attributes");
@@ -337,7 +337,7 @@ class QbitWriteContractIT
       assertThat(attributes.getString("qqq.io/policy")).isEqualTo("{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"wr_page\"]}]}");
       assertThat(PolicyTestSupport.names(AuthentikActionUtil.forBackend(config.getApiBackendName()).groupGraph().byPk(pk).policy())).containsExactly("wr_page.read");
 
-      AuthentikAdmin.AdminResult cleared = run(AdminRequest.of(AdminAction.SAVE_POLICY, pk, "contract test").with(AuthentikAdmin.POLICY_DOCUMENT, ""));
+      AuthentikAdmin.AdminResult cleared = savePolicy(pk, "");
       assertThat(cleared.ok()).as(cleared.message()).isTrue();
       assertThat(admin.get("/core/groups/" + pk + "/").json().getJSONObject("attributes").has("qqq.io/policy")).isFalse();
    }
@@ -545,6 +545,17 @@ class QbitWriteContractIT
       {
          return (false);
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Save Policy with the fingerprint of the group as it is now (required).
+    *******************************************************************************/
+   private AuthentikAdmin.AdminResult savePolicy(String pk, String document) throws Exception
+   {
+      String fingerprint = com.kingsrook.qbits.authentik.admin.AuthentikSafety.groupFingerprint(admin.get("/core/groups/" + pk + "/").json());
+      return (run(AdminRequest.of(AdminAction.SAVE_POLICY, pk, "contract test").with(AuthentikAdmin.POLICY_DOCUMENT, document).with("expectedFingerprint", fingerprint)));
    }
 
 }

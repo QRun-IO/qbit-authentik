@@ -190,13 +190,19 @@ public class AuthentikRuntime
    public PolicyCatalog getPolicyCatalog()
    {
       com.kingsrook.qqq.backend.core.model.metadata.QInstance qInstance = com.kingsrook.qqq.backend.core.context.QContext.getQInstance();
-      if(policyCatalog == null || policyCatalog.getQInstance() != qInstance)
+      if(qInstance == null)
       {
-         if(qInstance == null)
-         {
-            return (PolicyCatalog.of(new com.kingsrook.qqq.backend.core.model.metadata.QInstance()));
-         }
-         policyCatalog = PolicyCatalog.of(qInstance);
+         return (PolicyCatalog.of(new com.kingsrook.qqq.backend.core.model.metadata.QInstance()));
+      }
+      ///////////////////////////////////////////////////////////////////////
+      // always the shared per-instance catalog (PolicyCatalog.of), so the  //
+      // graph path and the claim path see the same one, rebuilt when the   //
+      // metadata it is built from changes                                  //
+      ///////////////////////////////////////////////////////////////////////
+      PolicyCatalog current = PolicyCatalog.of(qInstance);
+      if(current != policyCatalog)
+      {
+         policyCatalog = current;
          permissionCatalog = null;
       }
       return (policyCatalog);

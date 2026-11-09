@@ -265,7 +265,16 @@ public final class PolicyRules
    public Set<String> withheld(PolicyUniverse universe)
    {
       Set<String> rs = new TreeSet<>();
-      if(isVoid() || deny.isEmpty())
+      if(isVoid())
+      {
+         ///////////////////////////////////////////////////////////////////////
+         // an invalid document voids its members: it may have held a Deny, so //
+         // making it valid (or removing it) releases everything               //
+         ///////////////////////////////////////////////////////////////////////
+         rs.addAll(universe.names());
+         return (rs);
+      }
+      if(deny.isEmpty())
       {
          return (rs);
       }

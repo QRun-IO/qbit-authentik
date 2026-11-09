@@ -253,7 +253,12 @@ public final class PolicyParser
          {
             throw (new PolicyParseException(where + ": Permission cannot be combined with Action or Resource"));
          }
-         for(String name : strings(statement.opt("Permission"), where + ": Permission"))
+         Set<String> names = strings(statement.opt("Permission"), where + ": Permission");
+         if(names.isEmpty())
+         {
+            throw (new PolicyParseException(where + ": Permission is empty (a statement that names nothing does nothing)"));
+         }
+         for(String name : names)
          {
             if(!PERMISSION_PATTERN.matcher(name).matches())
             {
@@ -274,6 +279,10 @@ public final class PolicyParser
       if(statementResources.contains("*") && !statementActions.equals(Set.of("*")))
       {
          throw (new PolicyParseException(where + ": Resource \"*\" requires Action [\"*\"] (full access)"));
+      }
+      if(statementResources.isEmpty() || statementActions.isEmpty())
+      {
+         throw (new PolicyParseException(where + ": " + (statementResources.isEmpty() ? "Resource" : "Action") + " is empty (a statement that names nothing does nothing)"));
       }
       for(String resource : statementResources)
       {

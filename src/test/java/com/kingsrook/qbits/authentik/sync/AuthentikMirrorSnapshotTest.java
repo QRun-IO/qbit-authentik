@@ -166,4 +166,24 @@ class AuthentikMirrorSnapshotTest
       assertThat(row.getValue("isSuperuser")).isEqualTo(true);
       assertThat(row.getValue("email")).isNull();
    }
+
+
+
+
+   /*******************************************************************************
+    ** The mirrored effective permissions (what the refreshing mapper projects)
+    ** apply a Deny and are voided by an invalid policy.
+    *******************************************************************************/
+   @Test
+   void denyAndVoidApplyToMirroredPermissions()
+   {
+      assertThat(snapshot().users().getFirst().getValueString("effectivePermissions")).contains("authentik.users.read.hasAccess");
+      team.getJSONObject("attributes").put("qqq.io/policy",
+         "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Permission\":[\"authentik.users.read.hasAccess\"]}]}");
+      assertThat(snapshot().users().getFirst().getValueString("effectivePermissions")).isEqualTo("[]");
+      team.getJSONObject("attributes").put("qqq.io/policy",
+         "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Maybe\"}]}");
+      assertThat(snapshot().users().getFirst().getValueString("effectivePermissions")).as("void").isEqualTo("[]");
+   }
+
 }

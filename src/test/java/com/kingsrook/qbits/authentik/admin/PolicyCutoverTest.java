@@ -246,4 +246,73 @@ class PolicyCutoverTest
       t.config.withHostPermissionSource(null);
       assertThat(t.admin().execute(t.admin().withGeneratedPolicy(AdminRequest.of(AdminAction.SAVE_POLICY, analysts, "x"))).message()).contains("no host permission source");
    }
+
+
+   /*******************************************************************************
+    ** A Deny that removes a permission from a guard-group member is a deliberate
+    ** removal: it does not trip the cut-over guard.
+    *******************************************************************************/
+   @Test
+   void denyIsADeliberateRemovalNotAGuardFailure() throws Exception
+   {
+      t.config.withMapperEnabled(true);
+      t.config.withStaticGroupPermissions(Map.of("identity-admins", List.of("nothing.here.hasAccess", "kof22.analytics.hasAccess")));
+      String head = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Permission\":[\"cms.publish.hasAccess\"]},{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"cms_page\"]}";
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy", head + "]}");
+      runtime.invalidateCache();
+      assertThat(state().status()).as(state().message()).isEqualTo(AccessComparison.Status.ACTIVE);
+
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy",
+         head + ",{\"Effect\":\"Deny\",\"Action\":[\"edit\"],\"Resource\":[\"cms_page\"]}]}");
+      runtime.invalidateCache();
+      assertThat(state().status()).as(state().message()).isEqualTo(AccessComparison.Status.ACTIVE);
+   }
+
+
+
+   /*******************************************************************************
+    ** An invalid policy keeps the guard blocking (fail safe) and the message says
+    ** so.
+    *******************************************************************************/
+   @Test
+   void voidPolicyKeepsBlockingAndSaysSo() throws Exception
+   {
+      t.config.withMapperEnabled(true);
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy",
+         "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Maybe\"}]}");
+      runtime.invalidateCache();
+      AccessComparison.State state = state();
+      assertThat(state.status()).isEqualTo(AccessComparison.Status.BLOCKED);
+      assertThat(state.message()).contains("invalid policy");
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** Compare Access rows: a Deny is not counted as lost; an invalid policy is
+    ** flagged as voiding the person's access.
+    *******************************************************************************/
+   @Test
+   void compareRowsExcludeDeniedAndFlagVoid() throws Exception
+   {
+      String head = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"read\",\"edit\"],\"Resource\":[\"cms_page\"]}";
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy",
+         head + ",{\"Effect\":\"Deny\",\"Action\":[\"edit\"],\"Resource\":[\"cms_page\"]}]}");
+      runtime.invalidateCache();
+      AccessComparison.Row row = AccessComparison.run(t.config, AuthentikActionUtil.forBackend(t.config.getApiBackendName()), runtime.getPermissionCatalog())
+         .stream().filter(r -> r.username().equals("operator")).findFirst().orElseThrow();
+      assertThat(row.after()).doesNotContain("cms_page.edit");
+      assertThat(row.removed()).doesNotContain("cms_page.edit");
+      assertThat(row.voided()).isFalse();
+
+      t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy", head + ",{\"Effect\":\"Maybe\"}]}");
+      runtime.invalidateCache();
+      AccessComparison.Row voidRow = AccessComparison.run(t.config, AuthentikActionUtil.forBackend(t.config.getApiBackendName()), runtime.getPermissionCatalog())
+         .stream().filter(r -> r.username().equals("operator")).findFirst().orElseThrow();
+      assertThat(voidRow.voided()).isTrue();
+      assertThat(voidRow.removed()).containsAll(voidRow.before());
+   }
+
 }

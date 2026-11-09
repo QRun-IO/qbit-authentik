@@ -217,7 +217,7 @@ class PolicyDenyTest
    void hostNamesWorkWithoutARuntime() throws Exception
    {
       assertThat(PolicyPermissions.allPermissions(null, Set.of())).doesNotContain("email.send");
-      PolicyPermissions.registerHostPermissions(instance -> List.of("email.send", "echo.use", " "));
+      PolicyPermissions.registerHostPermissions(instance -> List.of("email.send", "echo.use"));
       assertThat(PolicyPermissions.allPermissions(null, Set.of())).contains("email.send", "echo.use");
       assertThat(PolicyPermissions.allPermissions(new QInstance(), Set.of())).contains("email.send", "echo.use");
 
@@ -300,4 +300,108 @@ class PolicyDenyTest
       assertThatThrownBy(() -> PolicyParser.parseForSave(doc(List.of(stmt("Deny", "delete", "billing_report"))), FORMAT, CATALOG, UNIVERSE)).hasMessageContaining("matches nothing");
       assertThat(PolicyParser.parseForSave(doc(List.of(stmt("Deny", "delete", "billing_invoice"))), FORMAT, CATALOG, UNIVERSE).rules().hasDeny()).isTrue();
    }
+
+
+   /*******************************************************************************
+    ** In-place changes (a permission rule, a feature added to the instance's
+    ** feature metadata) are seen by the cache without clearing it.
+    *******************************************************************************/
+   @Test
+   void inPlaceMetadataChangesAreSeenByTheCache()
+   {
+      PolicyCatalog.clearCache();
+      QInstance instance = PolicyCatalogTest.instance();
+      assertThat(PolicyCatalog.of(instance).get("publishPage")).isNotNull();
+      instance.getProcess("publishPage").getPermissionRules().setLevel(com.kingsrook.qqq.backend.core.model.metadata.permissions.PermissionLevel.NOT_PROTECTED);
+      assertThat(PolicyCatalog.of(instance).get("publishPage")).as("process rule changed in place").isNull();
+
+      assertThat(PolicyCatalog.of(instance).get("cms_page").features()).isEmpty();
+      com.kingsrook.qqq.backend.core.model.metadata.permissions.TableFeaturePermissionsMetaData.ofOrWithNew(instance)
+         .withPermission(new com.kingsrook.qqq.backend.core.model.metadata.permissions.TableFeaturePermission().withSuffix("analyze").withLabel("Analyze")
+            .withAppliesTo((i, table) -> "cms_page".equals(table.getName())));
+      assertThat(PolicyCatalog.of(instance).get("cms_page").features()).as("feature added in place").hasSize(1);
+      assertThat(PolicyCatalog.of(instance).permissionNames()).isEqualTo(PolicyCatalog.build(instance).permissionNames());
+   }
+
+
+
+   /*******************************************************************************
+    ** A Deny with a wildcard resource also covers dotted host names whose first
+    ** segment matches; an Allow prefix never grants them.
+    *******************************************************************************/
+   @Test
+   void denyPrefixCoversDottedHostNamesButAllowDoesNot() throws Exception
+   {
+      Set<String> universe = new TreeSet<>(NAMES);
+      universe.add("billing_audit.export.run");
+      PolicyUniverse live = PolicyUniverse.of(universe);
+      PolicyRules rules = PolicyParser.parseStrict(doc(List.of(stmt("Allow", "*", "*"), stmt("Deny", "*", "billing_*"))), FORMAT, CATALOG).rules();
+      assertThat(rules.resolve(live)).doesNotContain("billing_audit.export.run").contains("cdn.purge");
+      PolicyRules allowOnly = PolicyParser.parseStrict(doc(List.of(stmt("Allow", "*", "billing_*"))), FORMAT, CATALOG).rules();
+      assertThat(allowOnly.resolve(live)).doesNotContain("billing_audit.export.run");
+      PolicyRules named = PolicyParser.parseStrict(doc(List.of(stmt("Allow", "*", "*"), stmt("Deny", "*", "billing_audit"))), FORMAT, CATALOG).rules();
+      assertThat(named.resolve(live)).doesNotContain("billing_audit.export.run");
+   }
+
+
+
+   /*******************************************************************************
+    ** A host name outside dot-separated [A-Za-z0-9_-] segments is rejected loudly.
+    *******************************************************************************/
+   @Test
+   void invalidHostNamesAreRejected()
+   {
+      PolicyPermissions.registerHostPermissions(instance -> List.of("fine.name", "bad name"));
+      assertThatThrownBy(() -> PolicyPermissions.allPermissions(null, Set.of())).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("host permission");
+   }
+
+
+
+   /*******************************************************************************
+    ** An empty Resource, Permission or Action array is a silent no-op (a Deny that
+    ** does nothing), so it rejects the document.
+    *******************************************************************************/
+   @Test
+   void emptyArraysAreRejected()
+   {
+      JSONObject emptyResource = new JSONObject().put("Effect", "Deny").put("Action", new JSONArray().put("*")).put("Resource", new JSONArray());
+      JSONObject emptyAction   = new JSONObject().put("Effect", "Allow").put("Action", new JSONArray()).put("Resource", new JSONArray().put("billing_invoice"));
+      JSONObject emptyNamed    = new JSONObject().put("Effect", "Deny").put("Permission", new JSONArray());
+      for(JSONObject statement : List.of(emptyResource, emptyAction, emptyNamed))
+      {
+         assertThatThrownBy(() -> PolicyParser.parseStrict(doc(List.of(statement)), FORMAT, CATALOG)).hasMessageContaining("empty");
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** A void rule set withholds everything: un-voiding is a release.
+    *******************************************************************************/
+   @Test
+   void voidRulesWithholdTheWholeUniverse()
+   {
+      assertThat(PolicyRules.voided("x").withheld(UNIVERSE)).containsExactlyInAnyOrderElementsOf(NAMES);
+      assertThat(PolicyRules.EMPTY.withheld(UNIVERSE)).isEmpty();
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** PolicyResult.apply subtracts a Deny from the host's own sources and a void
+    ** result gives nothing.
+    *******************************************************************************/
+   @Test
+   void policyResultAppliesDenyToOtherSources() throws Exception
+   {
+      PolicyRules rules  = PolicyParser.parseStrict(doc(List.of(stmt("Allow", "read", "billing_invoice"), stmt("Deny", "*", "utils_log"))), FORMAT, CATALOG).rules();
+      PolicyResult result = PolicyResult.of(rules, UNIVERSE);
+      assertThat(result.granted()).containsExactly("billing_invoice.read");
+      assertThat(result.apply(List.of("utils_log.read", "service.send"))).containsExactlyInAnyOrder("billing_invoice.read", "service.send");
+      assertThat(PolicyResult.of(PolicyRules.voided("x"), UNIVERSE).apply(List.of("service.send"))).isEmpty();
+      assertThat(PolicyResult.of(PolicyRules.EMPTY, UNIVERSE).isAbsent()).isTrue();
+   }
+
 }

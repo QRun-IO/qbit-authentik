@@ -428,11 +428,14 @@ class AuthentikGroupPermissionMapperTest
    {
       QSession session = new QSession();
       session.setPermissions(Set.of("already.there"));
-      new AuthentikGroupPermissionMapper().customizeSession(qInstance, session, context("phase1@example.test", new JSONArray().put("phase1-child-of-identity-admins").put("no-such-group")));
+      new AuthentikGroupPermissionMapper().customizeSession(qInstance, session, context("phase1@example.test", new JSONArray().put("phase1-child-of-identity-admins")));
       for(IdentityPermission permission : IdentityPermission.values())
       {
          assertThat(session.getPermissions()).contains(permission.getSessionPermission());
       }
+      QSession withUnknown = new QSession();
+      new AuthentikGroupPermissionMapper().customizeSession(qInstance, withUnknown, context("phase1@example.test", new JSONArray().put("phase1-child-of-identity-admins").put("no-such-group")));
+      assertThat(withUnknown.getPermissions()).as("a group missing from the graph may hold a Deny: policy grants are voided").doesNotContain(IdentityPermission.USERS_MANAGE.getSessionPermission());
       assertThat(session.getPermissions()).contains("already.there");
    }
 
@@ -484,6 +487,33 @@ class AuthentikGroupPermissionMapperTest
          }
       };
       assertThat(wrongBackend.resolve(qInstance, List.of("phase1-child-of-identity-admins"), "s", "x@example.test", false)).isEmpty();
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** The graph cannot be read: the claim, which carries every group's merged
+    ** policy, still applies its own Deny; with no claim nothing comes from policy.
+    *******************************************************************************/
+   @Test
+   void graphUnreadableStillAppliesTheClaimDeny()
+   {
+      FixtureActionUtil.groupGraphBody = "not json";
+      String allow = "{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}";
+      String edit  = "{\"Effect\":\"Allow\",\"Action\":[\"edit\"],\"Resource\":[\"other\"]}";
+      String deny  = "{\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"cms_page\"]}";
+      String head  = "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[";
+      Map<String, Object> ctx = context("someone@example.test", new JSONArray());
+      ctx.put("idToken", new JSONObject().put("qqq_policy", head + allow + "," + edit + "," + deny + "]}"));
+      QSession session = new QSession();
+      new AuthentikGroupPermissionMapper().customizeSession(qInstance, session, ctx);
+      assertThat(session.getPermissions()).contains("other.edit").doesNotContain("cms_page.read");
+
+      QSession noClaim = new QSession();
+      new AuthentikGroupPermissionMapper().customizeSession(qInstance, noClaim, context("someone@example.test", new JSONArray()));
+      assertThat(noClaim.getPermissions()).doesNotContain("other.edit", "cms_page.read");
    }
 
 }

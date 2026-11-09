@@ -30,6 +30,24 @@ public sealed interface PolicyTerm
 {
 
    /*******************************************************************************
+    ** The resource a permission name belongs to: the text before its final dot up
+    ** to the first dot ("billing_audit" for "billing_audit.export.run"), or null
+    ** for a name with no action. A Deny of a wildcard or named resource covers the
+    ** dotted host names it owns, which an Allow of the same resource never grants.
+    *******************************************************************************/
+   static String ownerOf(String permission)
+   {
+      int dot = permission == null ? -1 : permission.lastIndexOf('.');
+      if(dot <= 0)
+      {
+         return (null);
+      }
+      int first = permission.indexOf('.');
+      return (permission.substring(0, first));
+   }
+
+
+   /*******************************************************************************
     ** Whether this term covers the permission name (the Deny test).
     *******************************************************************************/
    boolean matches(String permission);
@@ -113,8 +131,8 @@ public sealed interface PolicyTerm
       @Override
       public boolean matches(String permission)
       {
-         int dot = permission == null ? -1 : permission.lastIndexOf('.');
-         return (dot > 0 && permission.substring(0, dot).equals(base));
+         String owner = ownerOf(permission);
+         return (owner != null && owner.equals(base));
       }
 
 
@@ -144,13 +162,35 @@ public sealed interface PolicyTerm
       @Override
       public boolean matches(String permission)
       {
+         String owner = ownerOf(permission);
+         return (owner != null && owner.startsWith(prefix) && actionMatches(permission));
+      }
+
+
+
+      /*******************************************************************************
+       ** Whether the Allow expansion grants this name: the base (the text before
+       ** the final dot) starts with the prefix and has no dot itself.
+       *******************************************************************************/
+      boolean grants(String permission)
+      {
          int dot = permission == null ? -1 : permission.lastIndexOf('.');
          if(dot <= 0)
          {
             return (false);
          }
          String base = permission.substring(0, dot);
-         return (base.startsWith(prefix) && base.indexOf('.') < 0 && (action == null || action.equals(permission.substring(dot + 1))));
+         return (base.startsWith(prefix) && base.indexOf('.') < 0 && actionMatches(permission));
+      }
+
+
+
+      /*******************************************************************************
+       ** Whether the name's final segment is this term's action (or any action).
+       *******************************************************************************/
+      private boolean actionMatches(String permission)
+      {
+         return (action == null || action.equals(permission.substring(permission.lastIndexOf('.') + 1)));
       }
 
 
@@ -164,7 +204,7 @@ public sealed interface PolicyTerm
          Set<String> rs = new java.util.TreeSet<>();
          for(String name : universe.names())
          {
-            if(matches(name))
+            if(grants(name))
             {
                rs.add(name);
             }
