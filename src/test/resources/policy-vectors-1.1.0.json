@@ -6,6 +6,7 @@
     "(authentik.users.manage.hasAccess has base authentik.users.manage; cdn.purge has no action and is a named permission).",
     "'hostNames' are the universe entries that are host-declared service names (not table features): they are granted only through the Permission key, never as an Action.",
     "A Deny of a wildcard or named resource also covers the dotted host names that resource owns (billing_* covers billing_audit.export.run); an Allow prefix never grants them.",
+    "'rawDocuments' (instead of 'documents') are whole documents, for cases about the document itself: a missing or misspelled Statement key, an unknown top-level key.",
     "'documents' are the Statement arrays of every group the user is in (the merged claim). 'expect.permissions' is compared as a set.",
     "Resource allows [A-Za-z0-9_]+ and utils_* prefixes (no hyphen); Permission names are dot-separated segments of [A-Za-z0-9_-] (a bare name has no dot).",
     "Every Allow, exact names included, expands against the universe: a name that is not in it grants nothing at runtime.",
@@ -283,6 +284,36 @@
       "mode": "runtime",
       "documents": [[{"Effect":"Allow","Action":[],"Resource":["billing_invoice"]}]],
       "expect": {"valid": false, "error": "empty"}
+    },
+    {
+      "name": "missing-statement-key-rejected",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0"}],
+      "expect": {"valid": false, "error": "Statement is required"}
+    },
+    {
+      "name": "misspelled-statement-key-rejected",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0","Statments":[{"Effect":"Deny","Action":["*"],"Resource":["billing_*"]}]}],
+      "expect": {"valid": false, "error": "top-level key"}
+    },
+    {
+      "name": "lowercase-statement-key-rejected",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0","statement":[]}],
+      "expect": {"valid": false, "error": "top-level key"}
+    },
+    {
+      "name": "unknown-top-level-key-rejected",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0","Statement":[],"Extra":true}],
+      "expect": {"valid": false, "error": "top-level key"}
+    },
+    {
+      "name": "statement-must-be-an-array",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0","Statement":{}}],
+      "expect": {"valid": false, "error": "Statement"}
     },
     {
       "name": "empty-statement-array-grants-nothing",
