@@ -68,6 +68,10 @@ entries:
                     continue
                 bad = True
                 break
+            # the same shape the qbit parser requires: only these three keys, Statement present
+            if "Statement" not in document or [key for key in document if key not in ("PolicySpec", "PolicyVersion", "Statement")]:
+                bad = True
+                break
             found = document.get("Statement")
             if document.get("PolicyVersion") != version or not isinstance(found, list):
                 bad = True
