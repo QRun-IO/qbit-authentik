@@ -69,8 +69,17 @@ public class EffectivePermissionResolver
    /*******************************************************************************
     ** Result for a set of groups.
     *******************************************************************************/
-   public record Resolution(Set<String> sessionPermissions, Map<String, Set<String>> grantedBy, Set<String> unknown, Set<String> appAccess, PolicyRules denials)
+   public record Resolution(Set<String> sessionPermissions, Map<String, Set<String>> grantedBy, Set<String> unknown, Set<String> appAccess, PolicyRules denials, PolicyRules rules)
    {
+      /*******************************************************************************
+       ** A resolution whose rules are only its denials.
+       *******************************************************************************/
+      public Resolution(Set<String> sessionPermissions, Map<String, Set<String>> grantedBy, Set<String> unknown, Set<String> appAccess, PolicyRules denials)
+      {
+         this(sessionPermissions, grantedBy, unknown, appAccess, denials, denials);
+      }
+
+
       /*******************************************************************************
        ** A resolution with no policy denials.
        *******************************************************************************/
@@ -162,7 +171,8 @@ public class EffectivePermissionResolver
       List<PolicyRules>        policies    = new ArrayList<>();
       PolicyUniverse           live        = memoized(universe());
 
-      Set<String> visited = new LinkedHashSet<>();
+      Set<String> visited       = new LinkedHashSet<>();
+      boolean     missingParent = false;
       for(String pk : groupPks)
       {
          for(GroupGraph.Node node : graph.selfAndAncestors(pk))
@@ -170,6 +180,10 @@ public class EffectivePermissionResolver
             if(!visited.add(node.pk()))
             {
                continue;
+            }
+            for(String parent : node.parentPks())
+            {
+               missingParent |= graph.byPk(parent) == null;
             }
             appAccess.addAll(node.appAccess());
             for(String raw : node.permissions())
@@ -191,14 +205,19 @@ public class EffectivePermissionResolver
       // one invalid policy voids every group of the user; a Deny anywhere  //
       // removes what any source (policy or qqq.io/permissions) granted     //
       ////////////////////////////////////////////////////////////////////////
-      PolicyRules denials = PolicyRules.merge(policies).denialsOnly();
+      //////////////////////////////////////////////////////////////////////
+      // a parent the graph does not know may hold a Deny: void, like a    //
+      // missing group                                                      //
+      //////////////////////////////////////////////////////////////////////
+      PolicyRules merged  = missingParent ? PolicyRules.voided("a parent group is not in the group graph") : PolicyRules.merge(policies);
+      PolicyRules denials = merged.denialsOnly();
       if(denials.isVoid())
       {
-         return (new Resolution(new TreeSet<>(), new LinkedHashMap<>(), unknown, new TreeSet<>(), denials));
+         return (new Resolution(new TreeSet<>(), new LinkedHashMap<>(), unknown, new TreeSet<>(), denials, merged));
       }
       permissions.removeIf(denials::denies);
       grantedBy.keySet().removeIf(denials::denies);
-      return (new Resolution(permissions, grantedBy, unknown, appAccess, denials));
+      return (new Resolution(permissions, grantedBy, unknown, appAccess, denials, merged));
    }
 
 

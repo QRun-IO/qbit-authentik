@@ -404,4 +404,37 @@ class PolicyDenyTest
       assertThat(PolicyResult.of(PolicyRules.EMPTY, UNIVERSE).isAbsent()).isTrue();
    }
 
+
+
+
+
+   /*******************************************************************************
+    ** A missing parent may hold a Deny, so it voids the user like a missing group.
+    *******************************************************************************/
+   @Test
+   void missingParentVoidsTheUser()
+   {
+      JSONObject good = doc(List.of(stmt("Allow", "*", "billing_invoice")));
+      List<JSONObject> groups = List.of(
+         new JSONObject().put("pk", "1").put("name", "child").put("users", new JSONArray().put(9)).put("parents", new JSONArray().put("ghost"))
+            .put("attributes", new JSONObject().put(FORMAT.attribute(), good.toString())));
+      GroupGraph                  graph    = GroupGraph.fromGroups(groups, FORMAT, CATALOG);
+      EffectivePermissionResolver resolver = new EffectivePermissionResolver(graph, null, null, UNIVERSE);
+      assertThat(resolver.resolveUser(9).voided()).isTrue();
+      assertThat(resolver.resolveUser(9).sessionPermissions()).isEmpty();
+   }
+
+
+
+   /*******************************************************************************
+    ** A duplicate key is rejected by the parser too (so the blueprint and the
+    ** parser agree).
+    *******************************************************************************/
+   @Test
+   void duplicateKeysAreRejectedByTheParserToo()
+   {
+      String dup = "{\"PolicySpec\":\"x\",\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[]}";
+      assertThat(PolicyParser.parse(dup, FORMAT).isVoid()).isTrue();
+   }
+
 }

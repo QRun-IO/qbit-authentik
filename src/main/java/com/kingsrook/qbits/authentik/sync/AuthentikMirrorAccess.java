@@ -38,6 +38,7 @@ public final class AuthentikMirrorAccess
    private final Duration maximumAge;
    private final String userTable;
    private final String stateTable;
+   private final String groupTable;
 
    /***************************************************************************
     ** READY supplies current grants; DENIED is an authoritative inactive or
@@ -99,7 +100,8 @@ public final class AuthentikMirrorAccess
       this.maximumAge = maximumAge;
       userTable = config.applyTablePrefix(AuthentikSyncTables.USER);
       stateTable = config.applyTablePrefix(AuthentikSyncTables.STATE);
-      if(config.getLocalBackendName() == null || !userTable.matches("[A-Za-z][A-Za-z0-9_]*") || !stateTable.matches("[A-Za-z][A-Za-z0-9_]*"))
+      groupTable = config.applyTablePrefix(AuthentikSyncTables.GROUP);
+      if(config.getLocalBackendName() == null || !userTable.matches("[A-Za-z][A-Za-z0-9_]*") || !stateTable.matches("[A-Za-z][A-Za-z0-9_]*") || !groupTable.matches("[A-Za-z][A-Za-z0-9_]*"))
       {
          throw (new IllegalArgumentException("A valid local mirror backend and table prefix are required."));
       }
@@ -164,6 +166,31 @@ public final class AuthentikMirrorAccess
             }
          }
       }
+   }
+
+   /***************************************************************************
+    ** The mirrored groups as Authentik-shaped objects (pk, name, parents and the
+    ** mirrored attributes, which include the policy document), so the Deny rules of
+    ** a user's groups can be read without the Authentik API. Internal context only.
+    ***************************************************************************/
+   public java.util.List<org.json.JSONObject> readGroups() throws SQLException, QPermissionDeniedException
+   {
+      if(!(QContext.getQSession() instanceof QSystemUserSession))
+      {
+         throw (new QPermissionDeniedException("Session mirror reads require the internal authentication context."));
+      }
+      java.util.List<org.json.JSONObject> groups = new java.util.ArrayList<>();
+      try(var connection = connections.open(); var statement = connection.prepareStatement("SELECT pk, name, parent_pks, attributes FROM " + groupTable);
+         var rows = statement.executeQuery())
+      {
+         while(rows.next() && groups.size() <= 50_000)
+         {
+            org.json.JSONObject attributes = rows.getString(4) == null || rows.getString(4).isBlank() ? new org.json.JSONObject() : new org.json.JSONObject(rows.getString(4));
+            JSONArray parents = rows.getString(3) == null || rows.getString(3).isBlank() ? new JSONArray() : new JSONArray(rows.getString(3));
+            groups.add(new org.json.JSONObject().put("pk", rows.getString(1)).put("name", rows.getString(2)).put("parents", parents).put("attributes", attributes));
+         }
+      }
+      return (groups);
    }
 
    /***************************************************************************

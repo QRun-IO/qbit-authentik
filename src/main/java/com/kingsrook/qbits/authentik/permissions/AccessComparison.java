@@ -171,8 +171,22 @@ public final class AccessComparison
    public static Set<String> mapperPermissions(AuthentikQBitConfig config, EffectivePermissionResolver resolver, Collection<String> groupPks, Collection<String> directGroupNames,
       String userPk, String userUuid, String excludePolicyOfGroupPk)
    {
-      Set<String> rs = new TreeSet<>(resolver.resolveGroups(groupPks, excludePolicyOfGroupPk).sessionPermissions());
-      rs.addAll(staticPermissions(config, directGroupNames));
+      EffectivePermissionResolver.Resolution resolution = resolver.resolveGroups(groupPks, excludePolicyOfGroupPk);
+      Set<String> rs = new TreeSet<>(resolution.sessionPermissions());
+      ///////////////////////////////////////////////////////////////////////
+      // the static fallback is a grant like any other: a Deny removes it, an //
+      // invalid policy voids it; only the bootstrap names below are exempt   //
+      ///////////////////////////////////////////////////////////////////////
+      Set<String> floor = new TreeSet<>(staticPermissions(config, directGroupNames));
+      if(resolution.voided())
+      {
+         floor.clear();
+      }
+      else
+      {
+         floor.removeIf(resolution.denials()::denies);
+      }
+      rs.addAll(floor);
       Set<String> subjects = config.getResolvedBootstrapSubjects();
       if(subjects.contains(userPk) || (userUuid != null && !userUuid.isEmpty() && subjects.contains(userUuid)))
       {
@@ -267,7 +281,16 @@ public final class AccessComparison
       }
       catch(Exception e)
       {
-         LOG.warn("The cut-over guard could not run; the mapper stays inactive", logPair("error", e.getMessage()));
+         ///////////////////////////////////////////////////////////////////
+         // an Authentik error must not flip the state: keep the last known //
+         // one (and say so); with none, block                               //
+         ///////////////////////////////////////////////////////////////////
+         State last = runtime.getMapperState();
+         LOG.error("The cut-over guard could not run", logPair("error", e.getMessage()), logPair("keepingLastState", last != null));
+         if(last != null)
+         {
+            return (new State(last.status(), last.message(), Instant.now()));
+         }
          return (new State(Status.BLOCKED, "Policies are saved but NOT enforced at sign-in: the cut-over guard could not check Authentik ("
             + e.getMessage() + "). Sign-in keeps today's access.", Instant.now()));
       }

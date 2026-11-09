@@ -86,8 +86,7 @@ class BlueprintClaimExpressionTest
    @Test
    void badDocumentsVoidTheClaim() throws Exception
    {
-      String python = python();
-      Assumptions.assumeTrue(python != null, "no python interpreter");
+      String python = pythonOrFail();
 
       String deny  = "{\"Effect\":\"Deny\",\"Action\":[\"*\"],\"Resource\":[\"billing_*\"]}";
       String allow = "{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"billing_invoice\"]}";
@@ -105,18 +104,46 @@ class BlueprintClaimExpressionTest
       add(cases, names, "not an object", good, "[1,2]");
       add(cases, names, "statement not a list", good, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":{}}");
 
-      JSONArray claims = run(python, cases);
+      add(cases, names, "nested duplicate keys", good, "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Allow\",\"Effect\":\"Deny\",\"Action\":[\"read\"],\"Resource\":[\"a\"]}]}");
+      add(cases, names, "blank string", good, "   ");
+      add(cases, names, "number", good, 5);
+      add(cases, names, "boolean", good, true);
+      add(cases, names, "list value", good, List.of(1, 2));
+      JSONArray claims = run(python, cases, false);
       for(int i = 0; i < names.size(); i++)
       {
          PolicyRules rules = PolicyParser.parse(claims.getJSONObject(i).get("qqq_policy"), FORMAT);
          assertThat(rules.isVoid()).as(names.get(i)).isTrue();
       }
 
-      List<List<Object>> valid = List.of(List.of(good, document("qqq-iam", "1.1.0", deny), new JSONObject(document("qqq-iam", "1.1.0", allow)).toMap()));
-      PolicyRules merged = PolicyParser.parse(run(python, valid).getJSONObject(0).get("qqq_policy"), FORMAT);
+      List<List<Object>> valid = List.of(List.of(good, document("qqq-iam", "1.1.0", deny), new JSONObject(document("qqq-iam", "1.1.0", allow)).toMap(), ""));
+      PolicyRules merged = PolicyParser.parse(run(python, valid, false).getJSONObject(0).get("qqq_policy"), FORMAT);
       assertThat(merged.isVoid()).isFalse();
       assertThat(merged.hasDeny()).isTrue();
       assertThat(merged.denies("billing_invoice.read")).isTrue();
+   }
+
+
+
+   /*******************************************************************************
+    ** With the opt-in, a document that declares ANOTHER spec is skipped; a missing
+    ** or non-string spec is still bad.
+    *******************************************************************************/
+   @Test
+   void skipOtherSpecsIsAnExplicitOptIn() throws Exception
+   {
+      String python = pythonOrFail();
+      String allow  = "{\"Effect\":\"Allow\",\"Action\":[\"read\"],\"Resource\":[\"billing_invoice\"]}";
+      String good   = document("qqq-iam", "1.1.0", allow);
+      String other  = document("other-app", "9.9.9", allow);
+      String missing = document(null, "1.1.0", allow);
+
+      PolicyRules byDefault = PolicyParser.parse(run(python, List.of(List.of(good, other)), false).getJSONObject(0).get("qqq_policy"), FORMAT);
+      assertThat(byDefault.isVoid()).as("off by default").isTrue();
+      PolicyRules optedIn = PolicyParser.parse(run(python, List.of(List.of(good, other)), true).getJSONObject(0).get("qqq_policy"), FORMAT);
+      assertThat(optedIn.isVoid()).isFalse();
+      assertThat(optedIn.allowTerms()).hasSize(1);
+      assertThat(PolicyParser.parse(run(python, List.of(List.of(good, missing)), true).getJSONObject(0).get("qqq_policy"), FORMAT).isVoid()).as("a missing spec is never skipped").isTrue();
    }
 
 
@@ -135,7 +162,7 @@ class BlueprintClaimExpressionTest
    /*******************************************************************************
     ** The expression text of the blueprint, run once for all cases.
     *******************************************************************************/
-   private static JSONArray run(String python, List<List<Object>> cases) throws IOException, InterruptedException
+   private static JSONArray run(String python, List<List<Object>> cases, boolean skipOtherSpecs) throws IOException, InterruptedException
    {
       String yaml;
       try(InputStream in = BlueprintClaimExpressionTest.class.getResourceAsStream("/blueprints/qqq-policy-claim.yaml"))
@@ -155,12 +182,18 @@ class BlueprintClaimExpressionTest
             expression.append(line.length() >= 8 ? line.substring(8) : "").append("\n");
          }
       }
+      String text = expression.toString();
+      if(skipOtherSpecs)
+      {
+         assertThat(text).contains("skip_other_specs = False");
+         text = text.replace("skip_other_specs = False", "skip_other_specs = True");
+      }
       Path dir = Files.createTempDirectory("blueprint-claim");
       try
       {
          Path source  = dir.resolve("expression.txt");
          Path harness = dir.resolve("harness.py");
-         Files.writeString(source, expression.toString());
+         Files.writeString(source, text);
          Files.writeString(harness, HARNESS);
          Process process = new ProcessBuilder(python, "-I", harness.toString(), source.toString()).redirectErrorStream(true).start();
          JSONArray input = new JSONArray();
@@ -194,6 +227,23 @@ class BlueprintClaimExpressionTest
          }
          Files.deleteIfExists(dir);
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** A python interpreter; the test FAILS without one (CI must have python) unless
+    ** BLUEPRINT_PYTHON_OPTIONAL=true opts out, in which case it is skipped.
+    *******************************************************************************/
+   private static String pythonOrFail()
+   {
+      String python = python();
+      if(python == null && "true".equalsIgnoreCase(System.getenv("BLUEPRINT_PYTHON_OPTIONAL")))
+      {
+         Assumptions.assumeTrue(false, "no python interpreter (BLUEPRINT_PYTHON_OPTIONAL=true)");
+      }
+      assertThat(python).as("python3 is required to run the blueprint expression (set BLUEPRINT_PYTHON_OPTIONAL=true to skip)").isNotNull();
+      return (python);
    }
 
 

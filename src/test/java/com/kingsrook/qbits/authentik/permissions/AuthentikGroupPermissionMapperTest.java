@@ -516,4 +516,29 @@ class AuthentikGroupPermissionMapperTest
       assertThat(noClaim.getPermissions()).doesNotContain("other.edit", "cms_page.read");
    }
 
+
+
+
+
+   /*******************************************************************************
+    ** The graph cannot be read and there is no claim: no Deny can be known, so
+    ** nothing from policy is granted and the session's earlier permissions are
+    ** treated as voided (only the static fallbacks remain); resolveResult reports
+    ** UNAVAILABLE and apply() never passes other sources through.
+    *******************************************************************************/
+   @Test
+   void graphUnreadableWithNoClaimVoidsExistingAndIsUnavailable()
+   {
+      FixtureActionUtil.groupGraphBody = "not json";
+      AuthentikGroupPermissionMapper mapper = new AuthentikGroupPermissionMapper().withGroupPermissions("phase1-child-of-identity-admins", List.of("cms.publish"));
+      QSession session = new QSession();
+      session.setPermissions(Set.of("other.keep"));
+      mapper.customizeSession(qInstance, session, context("phase1@example.test", new JSONArray().put("phase1-child-of-identity-admins")));
+      assertThat(session.getPermissions()).containsExactly("cms.publish");
+
+      com.kingsrook.qbits.authentik.policy.PolicyResult result = mapper.resolveResult(qInstance, List.of("phase1-child-of-identity-admins"), "s", "phase1@example.test", true);
+      assertThat(result.isUnavailable()).isTrue();
+      assertThat(result.apply(Set.of("service.send"))).isEmpty();
+   }
+
 }

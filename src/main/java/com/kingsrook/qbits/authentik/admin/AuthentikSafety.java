@@ -225,13 +225,24 @@ public final class AuthentikSafety
     *******************************************************************************/
    public static String groupFingerprint(JSONObject group)
    {
+      return (groupFingerprint(group, null));
+   }
+
+
+
+   /*******************************************************************************
+    ** The fingerprint including the configured policy attribute even when it is
+    ** outside qqq.io/ (a custom attribute): a change there is noticed too.
+    *******************************************************************************/
+   public static String groupFingerprint(JSONObject group, String policyAttribute)
+   {
       JSONObject         attributes = group.optJSONObject("attributes");
       Map<String, Object> qqq        = new java.util.TreeMap<>();
       if(attributes != null)
       {
          for(String key : attributes.keySet())
          {
-            if(key.startsWith(AuthentikJson.QQQ_ATTRIBUTE_PREFIX))
+            if(key.startsWith(AuthentikJson.QQQ_ATTRIBUTE_PREFIX) || key.equals(policyAttribute))
             {
                qqq.put(key, String.valueOf(attributes.get(key)));
             }

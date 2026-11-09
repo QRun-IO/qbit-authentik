@@ -65,6 +65,8 @@ public final class PolicyParser
 
    private static final Set<String> STATEMENT_KEYS = Set.of("Effect", "Action", "Resource", "Permission");
 
+   private static final Set<String> DOCUMENT_KEYS = Set.of("PolicySpec", "PolicyVersion", "Statement");
+
 
 
    /*******************************************************************************
@@ -199,6 +201,14 @@ public final class PolicyParser
          throw (new PolicyParseException("PolicyVersion must be \"" + f.version() + "\" (found " + describe(version) + ")"));
       }
 
+      for(String key : json.keySet())
+      {
+         if(!DOCUMENT_KEYS.contains(key))
+         {
+            throw (new PolicyParseException("unknown top-level key \"" + shorten(key) + "\" (only PolicySpec, PolicyVersion and Statement are supported; a misspelled Statement would otherwise read as an empty policy)"));
+         }
+      }
+
       Set<PolicyTerm> allow      = new LinkedHashSet<>();
       Set<PolicyTerm> deny       = new LinkedHashSet<>();
       Set<String>     resources  = new LinkedHashSet<>();
@@ -206,7 +216,7 @@ public final class PolicyParser
       Object          statements = json.opt("Statement");
       if(statements == null)
       {
-         return (new Parsed(PolicyRules.EMPTY, resources, Set.of()));
+         throw (new PolicyParseException("Statement is required (an array; an empty array grants nothing)"));
       }
       if(!(statements instanceof JSONArray array))
       {

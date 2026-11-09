@@ -197,6 +197,17 @@ class PolicyCutoverTest
       new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, blocked, context);
       assertThat(blocked.getPermissions()).contains("cms_page.read", "cms_page.edit", "cms.publish.hasAccess");
 
+      ///////////////////////////////////////////////////////////////////////
+      // blocked still means today's access, minus every valid Deny          //
+      ///////////////////////////////////////////////////////////////////////
+      Map<String, Object> denyContext = new HashMap<>(context);
+      denyContext.put("idToken", new JSONObject().put("qqq_policy", new JSONObject(
+         "{\"PolicySpec\":\"qqq-iam\",\"PolicyVersion\":\"1.1.0\",\"Statement\":[{\"Effect\":\"Deny\",\"Action\":[\"edit\"],\"Resource\":[\"cms_page\"]}]}")));
+      runtime.setMapperState(null);
+      QSession blockedWithDeny = new QSession();
+      new AuthentikGroupPermissionMapper().customizeSession(t.qInstance, blockedWithDeny, denyContext);
+      assertThat(blockedWithDeny.getPermissions()).contains("cms_page.read", "cms.publish.hasAccess").doesNotContain("cms_page.edit");
+
       t.config.withStaticGroupPermissions(Map.of("kof-website-publishers", List.of("cms_page.read", "cms_page.edit", "cms.publish.hasAccess")));
       t.config.withCutoverGuardGroups(List.of());
       t.authentik.groupByName("kof-website-publishers").getJSONObject("attributes").put("qqq.io/policy",
@@ -313,6 +324,30 @@ class PolicyCutoverTest
          .stream().filter(r -> r.username().equals("operator")).findFirst().orElseThrow();
       assertThat(voidRow.voided()).isTrue();
       assertThat(voidRow.removed()).containsAll(voidRow.before());
+   }
+
+
+
+
+
+   /*******************************************************************************
+    ** When the guard cannot run (an Authentik error), the last known state stands
+    ** instead of flipping to BLOCKED; with no earlier state it blocks.
+    *******************************************************************************/
+   @Test
+   void guardErrorKeepsTheLastKnownState() throws Exception
+   {
+      t.config.withMapperEnabled(true);
+      t.config.withStaticGroupPermissions(Map.of("identity-admins", List.copyOf(SOURCE.userPermissions(null, List.of("identity-admins")))));
+      assertThat(state().status()).isEqualTo(AccessComparison.Status.ACTIVE);
+
+      AuthentikActionUtil failing = org.mockito.Mockito.spy(AuthentikActionUtil.forBackend(t.config.getApiBackendName()));
+      org.mockito.Mockito.doThrow(new com.kingsrook.qqq.backend.core.exceptions.QException("Authentik 503")).when(failing).groupGraphWithMembers();
+      runtime.setMapperState(new AccessComparison.State(AccessComparison.Status.ACTIVE, "earlier", java.time.Instant.now().minusSeconds(600)));
+      assertThat(AccessComparison.state(runtime, failing).status()).as("keeps the last known state").isEqualTo(AccessComparison.Status.ACTIVE);
+
+      runtime.setMapperState(null);
+      assertThat(AccessComparison.state(runtime, failing).status()).as("no earlier state: block").isEqualTo(AccessComparison.Status.BLOCKED);
    }
 
 }

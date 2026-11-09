@@ -12,20 +12,27 @@
 package com.kingsrook.qbits.authentik.permissions;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import com.kingsrook.qbits.authentik.AuthentikRuntime;
+import com.kingsrook.qbits.authentik.policy.PolicyCatalog;
+import com.kingsrook.qbits.authentik.policy.PolicyResult;
+import com.kingsrook.qbits.authentik.policy.PolicyRules;
 import com.kingsrook.qbits.authentik.security.AuthentikSessionIdentity;
 import com.kingsrook.qbits.authentik.security.AuthentikTokenScopes;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
 import com.kingsrook.qbits.authentik.sync.AuthentikMirrorAccess;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
+import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
 import org.json.JSONObject;
+import static com.kingsrook.qqq.backend.core.logging.LogUtils.logPair;
 
 /*******************************************************************************
  ** Opt-in customizer for AuthentikRefreshingOAuth2Module. Replaces directory
@@ -35,6 +42,8 @@ import org.json.JSONObject;
  ******************************************************************************/
 public class AuthentikRefreshingPermissionMapper extends AuthentikGroupPermissionMapper
 {
+   private static final QLogger LOG = QLogger.getLogger(AuthentikRefreshingPermissionMapper.class);
+
    static final String CLAIMS = "authentik.verifiedSessionClaims";
    static final String BACKEND = "authentik.sessionBackend";
 
@@ -106,8 +115,9 @@ public class AuthentikRefreshingPermissionMapper extends AuthentikGroupPermissio
             throw (new QAuthenticationException("Current Authentik access is unavailable or denied."));
          }
          var access = current.access();
-         Set<String> permissions = new TreeSet<>(configuredStaticPermissions(access.groups()));
-         permissions.addAll(AccessComparison.staticPermissions(config, access.groups()));
+         Set<String> floor = new TreeSet<>(configuredStaticPermissions(access.groups()));
+         floor.addAll(AccessComparison.staticPermissions(config, access.groups()));
+         Set<String> bootstrapNames = new TreeSet<>();
          var bootstrap = config.getResolvedBootstrapSubjects();
          String sub = claims.optString("sub", "");
          if(bootstrap.contains(Integer.toString(identity.pk())) || bootstrap.contains(identity.uuid())
@@ -115,18 +125,48 @@ public class AuthentikRefreshingPermissionMapper extends AuthentikGroupPermissio
          {
             for(var permission : IdentityPermission.values())
             {
-               permissions.add(permission.getSessionPermission());
+               bootstrapNames.add(permission.getSessionPermission());
             }
          }
          runtime.markMapperInvoked();
-         if(enforced(instance))
+         boolean enforced = enforced(instance);
+         Set<String> host = new TreeSet<>();
+         if(!enforced && config.getHostPermissionSource() != null)
          {
-            permissions.addAll(access.permissions());
+            host.addAll(config.getHostPermissionSource().userPermissions(access.email() == null ? "" : access.email(), access.groups()));
          }
-         else if(config.getHostPermissionSource() != null)
+
+         ///////////////////////////////////////////////////////////////////////
+         // the mirror's permissions already have every Deny applied; the      //
+         // static and host floors get the same treatment (bootstrap is the    //
+         // only exemption). Without knowledge of the Deny rules, fail closed. //
+         ///////////////////////////////////////////////////////////////////////
+         PolicyResult policy = policyResult(instance, access.groups(), sub, access.email());
+         if(policy.isUnavailable())
          {
-            permissions.addAll(config.getHostPermissionSource().userPermissions(access.email() == null ? "" : access.email(), access.groups()));
+            LOG.warn("The group policies could not be read, so no Deny can be applied to the static and host floors; they are withheld");
+            floor.clear();
+            host.clear();
          }
+         else if(policy.isVoid())
+         {
+            if(enforced)
+            {
+               floor.clear();
+            }
+            else
+            {
+               LOG.error("A user with an invalid policy refreshes while the cut-over guard blocks; today's access is granted without their Deny statements. Fix the policy.", logPair("groups", access.groups()));
+            }
+         }
+         else
+         {
+            floor.removeIf(policy.rules()::denies);
+            host.removeIf(policy.rules()::denies);
+         }
+         Set<String> permissions = new TreeSet<>(bootstrapNames);
+         permissions.addAll(floor);
+         permissions.addAll(enforced ? access.permissions() : host);
          session.setPermissions(permissions);
          AuthentikTokenScopes.apply(instance, session, claims);
       }
@@ -147,6 +187,44 @@ public class AuthentikRefreshingPermissionMapper extends AuthentikGroupPermissio
    protected AuthentikMirrorAccess.Result readCurrent(AuthentikSessionIdentity identity) throws Exception
    {
       return (new AuthentikMirrorAccess(runtime().getConfig(), Duration.ofMinutes(15)).read(identity.pk(), identity.uuid()));
+   }
+
+   /***************************************************************************
+    ** The typed policy result of the user's groups (for the Deny rules applied to
+    ** the floors). A seam: the default reads the live group graph.
+    ***************************************************************************/
+   protected PolicyResult policyResult(QInstance instance, Set<String> groupNames, String sub, String email)
+   {
+      try
+      {
+         AuthentikRuntime runtime = runtime();
+         GroupGraph       graph   = GroupGraph.fromGroups(readMirrorGroups(), runtime.getConfig().getPolicyFormat(), PolicyCatalog.of(instance));
+         List<String>     pks     = new ArrayList<>();
+         for(String name : groupNames)
+         {
+            GroupGraph.Node node = graph.byName(name);
+            if(node == null)
+            {
+               return (new PolicyResult(PolicyRules.voided("a group of the user is not in the mirror"), Set.of()));
+            }
+            pks.add(node.pk());
+         }
+         EffectivePermissionResolver.Resolution resolution = new EffectivePermissionResolver(graph, runtime.getPermissionCatalog(), instance).resolveGroups(pks);
+         return (new PolicyResult(resolution.rules(), resolution.voided() ? Set.of() : resolution.sessionPermissions()));
+      }
+      catch(Exception e)
+      {
+         return (PolicyResult.unreadable());
+      }
+   }
+
+   /***************************************************************************
+    ** The mirrored groups (a seam; no Authentik API call, so an API outage does
+    ** not change what a refresh can do).
+    ***************************************************************************/
+   protected List<JSONObject> readMirrorGroups() throws Exception
+   {
+      return (new AuthentikMirrorAccess(runtime().getConfig(), Duration.ofMinutes(15)).readGroups());
    }
 
    /***************************************************************************

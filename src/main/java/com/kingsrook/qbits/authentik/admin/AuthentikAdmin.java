@@ -1521,7 +1521,7 @@ public class AuthentikAdmin
       }
 
       String fingerprint = request.str("expectedFingerprint");
-      if(StringUtils.hasContent(fingerprint) && !fingerprint.equals(AuthentikSafety.groupFingerprint(group)))
+      if(StringUtils.hasContent(fingerprint) && !fingerprint.equals(AuthentikSafety.groupFingerprint(group, config.getPolicyFormat().attribute())))
       {
          return (plan.refuse("This group was changed (for example in the Authentik admin UI) since you opened it. Review it again."));
       }
@@ -1631,7 +1631,7 @@ public class AuthentikAdmin
       {
          return (plan.refuse(e.getMessage()));
       }
-      String fingerprint = group == null ? "absent" : AuthentikSafety.groupFingerprint(group);
+      String fingerprint = group == null ? "absent" : AuthentikSafety.groupFingerprint(group, config.getPolicyFormat().attribute());
       if(!fingerprint.equals(request.str("expectedFingerprint")))
       {
          return (plan.refuse("Direct permissions changed since you opened the editor. Open it again before saving."));
@@ -1684,7 +1684,7 @@ public class AuthentikAdmin
       List<String> oldAppAccess   = nonNull(AuthentikJson.stringList(group.optJSONObject("attributes"), AuthentikJson.ATTR_APP_ACCESS));
 
       String fingerprint = request.str("expectedFingerprint");
-      if(StringUtils.hasContent(fingerprint) && !fingerprint.equals(AuthentikSafety.groupFingerprint(group)))
+      if(StringUtils.hasContent(fingerprint) && !fingerprint.equals(AuthentikSafety.groupFingerprint(group, config.getPolicyFormat().attribute())))
       {
          return (plan.refuse("This group was changed (for example in the Authentik admin UI) since you opened it. Review it again."));
       }
@@ -1795,7 +1795,7 @@ public class AuthentikAdmin
       {
          return (plan.refuse("expectedFingerprint is required: Save Policy must carry the fingerprint of the group as the operator reviewed it."));
       }
-      if(!fingerprint.equals(AuthentikSafety.groupFingerprint(group)))
+      if(!fingerprint.equals(AuthentikSafety.groupFingerprint(group, config.getPolicyFormat().attribute())))
       {
          return (plan.refuse("This group was changed (for example in the Authentik admin UI) since you opened it. Review it again."));
       }
@@ -1945,7 +1945,7 @@ public class AuthentikAdmin
       }
       if(!StringUtils.hasContent(request.str("expectedFingerprint")))
       {
-         request.with("expectedFingerprint", AuthentikSafety.groupFingerprint(group));
+         request.with("expectedFingerprint", AuthentikSafety.groupFingerprint(group, config.getPolicyFormat().attribute()));
       }
       PolicyFormat format    = config.getPolicyFormat();
       Object       stored    = group.optJSONObject("attributes") == null ? null : group.getJSONObject("attributes").opt(format.attribute());

@@ -169,8 +169,17 @@ class PolicyVectorsTest
     *******************************************************************************/
    private static List<JSONObject> documents(JSONObject vector)
    {
-      List<JSONObject> rs   = new ArrayList<>();
-      JSONArray        docs = vector.getJSONArray("documents");
+      List<JSONObject> rs = new ArrayList<>();
+      if(vector.has("rawDocuments"))
+      {
+         JSONArray raw = vector.getJSONArray("rawDocuments");
+         for(int i = 0; i < raw.length(); i++)
+         {
+            rs.add(raw.getJSONObject(i));
+         }
+         return (rs);
+      }
+      JSONArray docs = vector.getJSONArray("documents");
       for(int i = 0; i < docs.length(); i++)
       {
          rs.add(new JSONObject().put("PolicySpec", FORMAT.spec()).put("PolicyVersion", FORMAT.version()).put("Statement", docs.getJSONArray(i)));

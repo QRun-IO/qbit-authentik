@@ -115,7 +115,11 @@ public final class PolicyCatalog
 
    private static final int CACHE_SIZE = 4;
 
-   /** The last few instances' catalogs, so sign-in does not rebuild one per call. */
+   /**
+    * The last few instances' catalogs, so sign-in does not rebuild one per call. The map holds
+    * strong references (a catalog refers to its instance, so weak keys would never clear), but
+    * it is bounded to CACHE_SIZE entries; clearCache() releases them (tests, hot reload).
+    */
    private static final Map<QInstance, Cached> CACHE = new LinkedHashMap<>(8, 0.75f, true)
    {
       @Override

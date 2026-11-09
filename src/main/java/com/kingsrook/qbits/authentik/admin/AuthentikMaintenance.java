@@ -118,7 +118,7 @@ public final class AuthentikMaintenance
          }
          AdminRequest request = AdminRequest.of(AdminAction.SAVE_POLICY, group.getString("pk"), operatorName + ": " + reason)
             .with(AuthentikAdmin.POLICY_DOCUMENT, policyJson)
-            .with("expectedFingerprint", AuthentikSafety.groupFingerprint(group));
+            .with("expectedFingerprint", AuthentikSafety.groupFingerprint(group, runtime.getConfig().getPolicyFormat().attribute()));
          return (admin.execute(request));
       }
       catch(PolicyParseException e)
