@@ -5,6 +5,7 @@
     "'universe' is the complete set of permission names that exist. Permission base name = text before the last dot",
     "(authentik.users.manage.hasAccess has base authentik.users.manage; cdn.purge has no action and is a named permission).",
     "'hostNames' are the universe entries that are host-declared service names (not table features): they are granted only through the Permission key, never as an Action.",
+    "A Deny of a wildcard or named resource also covers the dotted host names that resource owns (billing_* covers billing_audit.export.run); an Allow prefix never grants them.",
     "'documents' are the Statement arrays of every group the user is in (the merged claim). 'expect.permissions' is compared as a set.",
     "Resource allows [A-Za-z0-9_]+ and utils_* prefixes (no hyphen); Permission names are dot-separated segments of [A-Za-z0-9_-] (a bare name has no dot).",
     "Every Allow, exact names included, expands against the universe: a name that is not in it grants nothing at runtime.",
@@ -22,9 +23,10 @@
     "authentik.users.manage.hasAccess",
     "cdn.purge",
     "document-generation.print",
-    "ping"
+    "ping",
+    "billing_audit.export.run"
   ],
-  "hostNames": ["authentik.users.manage.hasAccess", "cdn.purge", "document-generation.print", "ping"],
+  "hostNames": ["authentik.users.manage.hasAccess", "cdn.purge", "document-generation.print", "ping", "billing_audit.export.run"],
   "vectors": [
     {
       "name": "allow-exact-resource",
@@ -114,7 +116,7 @@
         "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
         "billing_report.hasAccess",
         "authentik.users.manage.hasAccess",
-        "cdn.purge", "document-generation.print", "ping"
+        "billing_audit.export.run", "cdn.purge", "document-generation.print", "ping"
       ]}
     },
     {
@@ -137,7 +139,7 @@
         "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
         "utilsboard.hasAccess",
         "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
-        "billing_report.hasAccess", "document-generation.print", "ping"
+        "billing_report.hasAccess", "billing_audit.export.run", "document-generation.print", "ping"
       ]}
     },
     {
@@ -178,7 +180,7 @@
         "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
         "billing_report.hasAccess",
         "authentik.users.manage.hasAccess",
-        "cdn.purge"
+        "billing_audit.export.run", "cdn.purge"
       ]}
     },
     {
@@ -222,6 +224,65 @@
       "mode": "runtime",
       "documents": [[{"Effect":"Allow","Action":["read"],"Resource":["document-generation"]}]],
       "expect": {"valid": false, "error": "resource"}
+    },
+    {
+      "name": "deny-prefix-covers-dotted-host-names",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["*"]},
+        {"Effect":"Deny","Action":["*"],"Resource":["billing_*"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
+        "utilsboard.hasAccess",
+        "authentik.users.manage.hasAccess",
+        "cdn.purge", "document-generation.print", "ping"
+      ]}
+    },
+    {
+      "name": "deny-named-resource-covers-dotted-host-names",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["*"]},
+        {"Effect":"Deny","Action":["*"],"Resource":["billing_audit"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
+        "utilsboard.hasAccess",
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
+        "billing_report.hasAccess",
+        "authentik.users.manage.hasAccess",
+        "cdn.purge", "document-generation.print", "ping"
+      ]}
+    },
+    {
+      "name": "allow-prefix-does-not-grant-dotted-host-names",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["*"],"Resource":["billing_*"]}]],
+      "expect": {"valid": true, "permissions": [
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
+        "billing_report.hasAccess"
+      ]}
+    },
+    {
+      "name": "empty-resource-array-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Deny","Action":["*"],"Resource":[]}]],
+      "expect": {"valid": false, "error": "empty"}
+    },
+    {
+      "name": "empty-permission-array-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Deny","Permission":[]}]],
+      "expect": {"valid": false, "error": "empty"}
+    },
+    {
+      "name": "empty-action-array-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":[],"Resource":["billing_invoice"]}]],
+      "expect": {"valid": false, "error": "empty"}
     },
     {
       "name": "empty-statement-array-grants-nothing",

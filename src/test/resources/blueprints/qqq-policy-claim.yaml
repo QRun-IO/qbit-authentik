@@ -31,10 +31,24 @@ entries:
         version = "1.1.0"
         attribute = "qqq.io/policy"
 
-        # One invalid document of ours voids the WHOLE claim (the qbit rejects the
-        # claim and the user gets nothing): with Deny in the format, skipping a bad
-        # group could drop a Deny while other groups' Allow statements survive.
-        # Only a document that declares another spec is skipped; it is not ours.
+        # Set to True ONLY when other applications store their own documents under
+        # the SAME attribute. Off by default: a document found under the attribute
+        # whose PolicySpec is not exactly the configured one (missing, mistyped,
+        # another case, a trailing space) is treated as ours and bad, because
+        # skipping it could silently drop a Deny.
+        skip_other_specs = False
+
+        # One invalid document voids the WHOLE claim (the qbit rejects it and the
+        # user gets nothing): with Deny in the format, skipping a bad group could
+        # drop a Deny while other groups' Allow statements survive.
+        def no_duplicate_keys(pairs):
+            seen = {}
+            for key, value in pairs:
+                if key in seen:
+                    raise ValueError("duplicate key")
+                seen[key] = value
+            return seen
+
         statements = []
         bad = False
         for group in request.user.all_groups():
@@ -42,7 +56,7 @@ entries:
             if raw is None or raw == "":
                 continue
             try:
-                document = json.loads(raw) if isinstance(raw, str) else raw
+                document = json.loads(raw, object_pairs_hook=no_duplicate_keys) if isinstance(raw, str) else raw
             except (ValueError, TypeError):
                 bad = True
                 break
@@ -50,7 +64,10 @@ entries:
                 bad = True
                 break
             if document.get("PolicySpec") != spec:
-                continue
+                if skip_other_specs and isinstance(document.get("PolicySpec"), str):
+                    continue
+                bad = True
+                break
             found = document.get("Statement")
             if document.get("PolicyVersion") != version or not isinstance(found, list):
                 bad = True
