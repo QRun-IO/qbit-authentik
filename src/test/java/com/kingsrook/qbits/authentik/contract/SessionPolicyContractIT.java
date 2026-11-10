@@ -25,6 +25,7 @@ import com.kingsrook.qbits.authentik.AuthentikTestSupport;
 import com.kingsrook.qbits.authentik.RequiresDockerCondition;
 import com.kingsrook.qbits.authentik.client.AuthentikActionUtil;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.module.api.model.metadata.APIBackendMetaData;
 import org.json.JSONArray;
@@ -34,12 +35,13 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
 /*******************************************************************************
  ** The session-policy comparison against a real Authentik: what the provider
  ** API returns for the validity settings, and that the service account reads
- ** exactly its own app's provider with an object permission and nothing
+ ** exactly its own app's provider with an object permission and is refused
  ** without one (the least-privilege grant the health check documents).
  *******************************************************************************/
 @ExtendWith(RequiresDockerCondition.class)
@@ -64,7 +66,7 @@ class SessionPolicyContractIT
 
 
    /*******************************************************************************
-    ** Without the grant the provider is invisible; with it, the three validity
+    ** Without the grant the read is refused; with it, the three validity
     ** settings and the grant types come back and compare in seconds.
     *******************************************************************************/
    @Test
@@ -80,7 +82,11 @@ class SessionPolicyContractIT
       AuthentikActionUtil client = new AuthentikActionUtil();
       client.setBackendMetaData((APIBackendMetaData) instance.getBackend(config.getApiBackendName()));
 
-      assertThat(client.getOAuth2ProviderValidity(CLIENT_ID)).as("no grant: the service account sees no provider").isEmpty();
+      ///////////////////////////////////////////////////////////////////////////////
+      // seen on 2026.8.3: an account that may view no provider at all gets a 403, //
+      // not an empty list (the health check reports both as "unverified")        //
+      ///////////////////////////////////////////////////////////////////////////////
+      assertThatThrownBy(() -> client.getOAuth2ProviderValidity(CLIENT_ID)).as("no grant: refused").isInstanceOf(QPermissionDeniedException.class);
 
       String     role  = admin.first("/rbac/roles/?name=" + AuthentikTestStack.SERVICE_ACCOUNT).getString("pk");
       String     pk    = String.valueOf(admin.first("/providers/oauth2/?client_id=" + CLIENT_ID).get("pk"));
@@ -111,6 +117,6 @@ class SessionPolicyContractIT
       {
          assertThat(admin.patch("/rbac/permissions/assigned_by_roles/" + role + "/unassign/", grant).status()).isEqualTo(204);
       }
-      assertThat(client.getOAuth2ProviderValidity(CLIENT_ID)).as("grant removed").isEmpty();
+      assertThatThrownBy(() -> client.getOAuth2ProviderValidity(CLIENT_ID)).as("grant removed: refused again").isInstanceOf(QPermissionDeniedException.class);
    }
 }

@@ -202,7 +202,7 @@ config.withAppClientId("my-app").withSessionPolicy(policy);
   timeout under twice the access token, a maximum not longer than the idle timeout or over 90 days.
 - The health check needs the service account to view the app's provider and nothing else: grant
   `authentik_providers_oauth2.view_oauth2provider` as an object permission on that one provider (never
-  model-wide: the provider API returns client secrets). Without it the check is DOWN ("unverified");
+  model-wide: the provider API returns client secrets). Without it Authentik answers 403 and the check is DOWN ("unverified");
   a provider that differs is DEGRADED and the message names each setting in seconds.
 
 ## In-app help

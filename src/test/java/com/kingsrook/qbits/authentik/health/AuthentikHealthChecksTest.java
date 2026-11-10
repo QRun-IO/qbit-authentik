@@ -197,7 +197,11 @@ class AuthentikHealthChecksTest
       page(provider, provider);
       assertThat(run("session_policy").getStatus()).isEqualTo(HealthStatus.DOWN);
       FixtureActionUtil.handler = request -> FixtureActionUtil.response(403, "{\"detail\":\"" + SECRET + "\"}");
-      assertThat(run("session_policy").getStatus()).isEqualTo(HealthStatus.DOWN);
+      var forbidden = run("session_policy");
+      assertThat(forbidden.getStatus()).isEqualTo(HealthStatus.DOWN);
+      assertThat(forbidden.getMessage()).contains("view_oauth2provider");
+      FixtureActionUtil.handler = request -> FixtureActionUtil.response(500, "{}");
+      assertThat(run("session_policy").getMessage()).isEqualTo("Authentik health check failed");
 
       assertThat(FixtureActionUtil.REQUESTS).isNotEmpty().allSatisfy(request ->
       {

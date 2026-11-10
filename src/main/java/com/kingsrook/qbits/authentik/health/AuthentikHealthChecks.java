@@ -32,6 +32,7 @@ import com.kingsrook.qbits.authentik.client.AuthentikTokenBroker;
 import com.kingsrook.qbits.authentik.drift.AuthentikDriftReport;
 import com.kingsrook.qbits.authentik.drift.DriftFinding;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.health.HealthCategory;
 import com.kingsrook.qqq.backend.core.health.HealthCheckKind;
 import com.kingsrook.qqq.backend.core.health.HealthCheckMetaData;
@@ -257,7 +258,19 @@ public final class AuthentikHealthChecks
          .withValue("absoluteMaximumSeconds", policy.getAbsoluteMaximumSeconds())
          .withValue("renewEverySeconds", policy.getAccessTokenSeconds());
 
-      List<JSONObject> providers = util.getOAuth2ProviderValidity(config.getAppClientId());
+      ///////////////////////////////////////////////////////////////////////////////////
+      // Authentik answers 403 to an account that may view no provider at all, and an //
+      // empty list to one that may view others but not this one: both are unverified //
+      ///////////////////////////////////////////////////////////////////////////////////
+      List<JSONObject> providers;
+      try
+      {
+         providers = util.getOAuth2ProviderValidity(config.getAppClientId());
+      }
+      catch(QPermissionDeniedException e)
+      {
+         providers = List.of();
+      }
       if(providers.size() != 1)
       {
          return (HealthCheckOutcome.down(providers.isEmpty()
