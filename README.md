@@ -156,6 +156,7 @@ version, expiry-day, and finding-code details.
 | `authentik.api_token` | DEPENDENCY | 21600 seconds |
 | `authentik.mapper` | DEPENDENCY | 21600 seconds |
 | `authentik.token_broker` | DEPENDENCY | 300 seconds |
+| `authentik.session_policy` (only with a `sessionPolicy`) | DEPENDENCY | 3600 seconds |
 
 The broker check uses a client-credentials grant and discards the returned bearer;
 it reports UNKNOWN when broker credentials are not configured. Token metadata must
@@ -166,6 +167,43 @@ The Identity home links its central status to System Health. The configuration
 
 These registrations use the core health SPI released in QQQ 4.1.0-RC.8; no
 SNAPSHOT override or enforcer skip is needed.
+
+## Session policy (idle timeout and absolute maximum)
+
+A host states in code how long a sign-in lasts. The qbit validates the numbers, checks that the
+instance's OAuth2 authentication carries them, and compares them with the Authentik provider. It
+never writes them to Authentik: the provider's own configuration (a blueprint) states the matching
+token validities, and the `authentik.session_policy` health check reports any difference.
+
+```java
+AuthentikSessionPolicy policy = new AuthentikSessionPolicy()
+   .withIdleTimeoutSeconds(3600)        // ends after an hour without a request
+   .withAbsoluteMaximumSeconds(43200)   // ends twelve hours after sign-in, however busy
+   .withAccessTokenSeconds(600);        // default; how often an active session is renewed
+
+policy.applyTo(oauth2MetaData);         // sets maxSessionLifetimeSeconds; needs refresh tokens and offline_access
+config.withAppClientId("my-app").withSessionPolicy(policy);
+```
+
+| Policy | Enforced by | Authentik provider setting it must equal |
+| --- | --- | --- |
+| `accessTokenSeconds` | Authentik | `access_token_validity` |
+| `idleTimeoutSeconds` | Authentik (refresh token expiry, restarted at every renewal) | `refresh_token_validity`, with `refresh_token_threshold: seconds=0` |
+| `absoluteMaximumSeconds` | QQQ core (`maxSessionLifetimeSeconds`) | none |
+
+- Renewal is QQQ core's server-side refresh token (`docs/misc/OAuth2RefreshTokens.adoc` in qqq): the
+  host needs the refresh-token table, an encryption key, `refreshTokensEnabled` and the
+  `offline_access` scope. `applyTo` and the config validation refuse an instance without the last two.
+- Precision is one access token: a session ends after between `idle - accessToken` and `idle` without
+  a request, and at most `absoluteMaximum + accessToken` after sign-in.
+- Any request counts as use. A page that polls or a device that sends heartbeats is not idle; only the
+  absolute maximum ends such a session.
+- Numbers that cannot be enforced are configuration errors: `accessTokenSeconds` under 120, an idle
+  timeout under twice the access token, a maximum not longer than the idle timeout or over 90 days.
+- The health check needs the service account to view the app's provider and nothing else: grant
+  `authentik_providers_oauth2.view_oauth2provider` as an object permission on that one provider (never
+  model-wide: the provider API returns client secrets). Without it the check is DOWN ("unverified");
+  a provider that differs is DEGRADED and the message names each setting in seconds.
 
 ## In-app help
 

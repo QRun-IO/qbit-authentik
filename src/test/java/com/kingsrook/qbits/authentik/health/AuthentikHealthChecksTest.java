@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Set;
 import com.kingsrook.qbits.authentik.AuthentikQBitConfig;
 import com.kingsrook.qbits.authentik.AuthentikQBitProducer;
+import com.kingsrook.qbits.authentik.AuthentikSessionPolicy;
 import com.kingsrook.qbits.authentik.AuthentikTestSupport;
 import com.kingsrook.qbits.authentik.client.AuthentikActionUtil;
 import com.kingsrook.qbits.authentik.client.FixtureActionUtil;
@@ -35,7 +36,10 @@ import com.kingsrook.qqq.backend.core.health.HealthCheckKind;
 import com.kingsrook.qqq.backend.core.health.HealthCheckOutcome;
 import com.kingsrook.qqq.backend.core.health.HealthChecksMetaData;
 import com.kingsrook.qqq.backend.core.health.HealthStatus;
+import com.kingsrook.qqq.backend.core.model.metadata.QAuthenticationType;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2AuthenticationMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.QAuthenticationMetaData;
 import com.kingsrook.qqq.backend.module.api.actions.QHttpResponse;
 import org.apache.http.client.methods.HttpPost;
 import org.apache.http.client.methods.HttpRequestBase;
@@ -140,6 +144,93 @@ class AuthentikHealthChecksTest
       QInstance tokensOn = AuthentikTestSupport.produce(AuthentikTestSupport.unitConfig().withApiToken(SECRET).withTokensEnabled(true));
       var checks = HealthChecksMetaData.ofOrWithNew(tokensOn).resolveAll(tokensOn);
       assertThat(checks).extracting(c -> c.getName()).containsExactly("authentik.api", "authentik.api_token", "authentik.mapper", "authentik.token_broker");
+   }
+
+
+
+   /*******************************************************************************
+    ** No session policy, no check; a stated one adds an hourly comparison.
+    *******************************************************************************/
+   @Test
+   void sessionPolicyRegistration() throws QException
+   {
+      assertThat(HealthChecksMetaData.ofOrWithNew(instance).resolveAll(instance)).extracting(c -> c.getName()).doesNotContain("authentik.session_policy");
+      useSessionPolicy();
+      var check = HealthChecksMetaData.ofOrWithNew(instance).resolveAll(instance).stream().filter(c -> c.getName().equals("authentik.session_policy")).findFirst().orElseThrow();
+      assertThat(check.getIntervalSeconds()).isEqualTo(3600);
+      assertThat(check.getKind()).isEqualTo(HealthCheckKind.DEPENDENCY);
+      assertThat(FixtureActionUtil.REQUESTS).isEmpty();
+   }
+
+
+
+   /*******************************************************************************
+    ** The provider is compared with the policy; it is read, never written, and
+    ** nothing but durations leaves the provider object (not its client secret).
+    *******************************************************************************/
+   @Test
+   void sessionPolicyStates() throws QException
+   {
+      useSessionPolicy();
+      JSONObject provider = new JSONObject().put("client_id", "my-app").put("client_secret", SECRET).put("name", SECRET)
+         .put("access_token_validity", "minutes=10").put("refresh_token_validity", "hours=1").put("refresh_token_threshold", "seconds=0")
+         .put("grant_types", new JSONArray(List.of("authorization_code", "refresh_token")));
+      page(provider);
+      var up = run("session_policy");
+      assertThat(up.getStatus()).isEqualTo(HealthStatus.UP);
+      assertThat(up.getDetails().getValues()).containsOnlyKeys("idleTimeoutSeconds", "absoluteMaximumSeconds", "renewEverySeconds")
+         .containsEntry("idleTimeoutSeconds", 3600).containsEntry("absoluteMaximumSeconds", 43200).containsEntry("renewEverySeconds", 600);
+
+      page(provider.put("access_token_validity", "hours=8").put("refresh_token_validity", "days=30"));
+      var degraded = run("session_policy");
+      assertThat(degraded.getStatus()).isEqualTo(HealthStatus.DEGRADED);
+      assertThat(degraded.getMessage()).contains("access_token_validity is 28800 s", "refresh_token_validity is 2592000 s");
+      assertThat(degraded.getDetails().getValues()).containsKey("differences");
+
+      page(provider.put("refresh_token_validity", SECRET));
+      assertThat(run("session_policy").getStatus()).isEqualTo(HealthStatus.DEGRADED);
+
+      page();
+      var unreadable = run("session_policy");
+      assertThat(unreadable.getStatus()).isEqualTo(HealthStatus.DOWN);
+      assertThat(unreadable.getMessage()).contains("view_oauth2provider");
+      page(provider, provider);
+      assertThat(run("session_policy").getStatus()).isEqualTo(HealthStatus.DOWN);
+      FixtureActionUtil.handler = request -> FixtureActionUtil.response(403, "{\"detail\":\"" + SECRET + "\"}");
+      assertThat(run("session_policy").getStatus()).isEqualTo(HealthStatus.DOWN);
+
+      assertThat(FixtureActionUtil.REQUESTS).isNotEmpty().allSatisfy(request ->
+      {
+         assertThat(request.getMethod()).isEqualTo("GET");
+         assertThat(request.getURI().getPath()).endsWith("/providers/oauth2/");
+         assertThat(request.getURI().getQuery()).contains("client_id=my-app");
+      });
+   }
+
+
+
+   /*******************************************************************************
+    ** Re-produce the instance on OAuth2 authentication that carries the policy.
+    *******************************************************************************/
+   private void useSessionPolicy() throws QException
+   {
+      AuthentikSessionPolicy policy = new AuthentikSessionPolicy().withIdleTimeoutSeconds(3600).withAbsoluteMaximumSeconds(43200);
+      OAuth2AuthenticationMetaData oauth2 = new OAuth2AuthenticationMetaData().withScopes("openid offline_access").withRefreshTokensEnabled(true);
+      oauth2.setName("oauth2");
+      policy.applyTo(oauth2);
+      config.withAppClientId("my-app").withSessionPolicy(policy);
+      instance = new QInstance();
+      instance.withInstanceDefaultAuthentication(oauth2);
+      new AuthentikQBitProducer().withQBitConfig(config).produce(instance);
+      AuthentikTestSupport.useActionUtil(instance, config, HealthActionUtil.class);
+      FixtureActionUtil.reset();
+      FixtureActionUtil.handler = request -> FixtureActionUtil.response(200, FixtureActionUtil.EMPTY_PAGE);
+      /////////////////////////////////////////////////////////////////////////////////
+      // the config was validated against the OAuth2 meta-data above; the probes run //
+      // under MOCK authentication, as every other test of this class does          //
+      /////////////////////////////////////////////////////////////////////////////////
+      instance.withInstanceDefaultAuthentication(new QAuthenticationMetaData().withName("mock").withType(QAuthenticationType.MOCK));
+      AuthentikTestSupport.loginWithPermissions(instance, Set.of("health.read", "health.write"));
    }
 
 

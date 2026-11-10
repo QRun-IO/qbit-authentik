@@ -82,6 +82,7 @@ public final class AuthentikApiSurface
       rs.add(new Operation("get", "/events/events/", Set.of("username", "action", "ordering", "page", "page_size")));
       rs.add(new Operation("get", "/events/events/stats/", Set.of("username", "action", "count_steps")));
       rs.add(new Operation("get", "/authenticators/admin/all/", Set.of("user")));
+      rs.add(new Operation("get", "/providers/oauth2/", Set.of("client_id", "page", "page_size")));
       return (rs);
    }
 
