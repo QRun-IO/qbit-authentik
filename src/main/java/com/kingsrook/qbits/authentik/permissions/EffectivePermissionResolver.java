@@ -169,7 +169,7 @@ public class EffectivePermissionResolver
       Set<String>              unknown     = new TreeSet<>();
       Set<String>              appAccess   = new TreeSet<>();
       List<PolicyRules>        policies    = new ArrayList<>();
-      PolicyUniverse           live        = memoized(universe());
+      PolicyUniverse           live        = PolicyUniverse.once(universe());
 
       Set<String> visited       = new LinkedHashSet<>();
       boolean     missingParent = false;
@@ -251,24 +251,6 @@ public class EffectivePermissionResolver
          return (universe);
       }
       return (() -> PolicyPermissions.allPermissions(qInstance == null ? QContext.getQInstance() : qInstance, catalog));
-   }
-
-
-
-   /*******************************************************************************
-    ** Evaluate a universe at most once.
-    *******************************************************************************/
-   private static PolicyUniverse memoized(PolicyUniverse source)
-   {
-      List<Set<String>> cache = new ArrayList<>();
-      return (() ->
-      {
-         if(cache.isEmpty())
-         {
-            cache.add(source.names());
-         }
-         return (cache.get(0));
-      });
    }
 
 

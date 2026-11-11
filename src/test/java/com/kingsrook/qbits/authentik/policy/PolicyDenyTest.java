@@ -406,6 +406,37 @@ class PolicyDenyTest
 
 
 
+   /*******************************************************************************
+    ** PolicyResult.replacement is the whole permission set of a session whose only
+    ** source is the policies: exactly Allow minus Deny, with no way to carry over
+    ** what a session held before (apply(session.getPermissions()) is a union and
+    ** keeps it). Void and unreadable policies give nothing. A Deny is applied even
+    ** to a result built by hand, and the set is the caller's own each time.
+    *******************************************************************************/
+   @Test
+   void policyResultReplacementIsExactlyTheGrantAndNothingCarriedOver() throws Exception
+   {
+      PolicyRules  rules  = PolicyParser.parseStrict(doc(List.of(stmt("Allow", "read", "billing_invoice"), stmt("Deny", "*", "utils_log"))), FORMAT, CATALOG).rules();
+      PolicyResult result = PolicyResult.of(rules, UNIVERSE);
+      List<String> held   = List.of("held_before.read", "service.send", "utils_log.read");
+
+      assertThat(result.apply(held)).as("apply is a union with what the host passes").containsExactlyInAnyOrder("billing_invoice.read", "held_before.read", "service.send");
+      assertThat(result.replacement()).as("replacement is the grant alone").containsExactly("billing_invoice.read").isEqualTo(result.granted());
+
+      Set<String> mine = result.replacement();
+      mine.add("added.by.caller");
+      assertThat(result.replacement()).as("a new set on every call").containsExactly("billing_invoice.read");
+      assertThat(result.granted()).containsExactly("billing_invoice.read");
+
+      assertThat(PolicyResult.of(PolicyRules.voided("x"), UNIVERSE).replacement()).isEmpty();
+      assertThat(PolicyResult.unreadable().replacement()).isEmpty();
+      assertThat(PolicyResult.of(PolicyRules.EMPTY, UNIVERSE).replacement()).isEmpty();
+      assertThat(new PolicyResult(rules, Set.of("billing_invoice.read", "utils_log.read")).replacement()).as("a Deny also covers a hand-built result").containsExactly("billing_invoice.read");
+      assertThat(new PolicyResult(PolicyRules.voided("x"), Set.of("billing_invoice.read")).replacement()).as("void gives nothing whatever it was built with").isEmpty();
+   }
+
+
+
 
 
    /*******************************************************************************

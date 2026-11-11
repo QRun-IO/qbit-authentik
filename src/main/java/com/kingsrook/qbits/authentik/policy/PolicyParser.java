@@ -177,7 +177,11 @@ public final class PolicyParser
       {
          throw (new IllegalArgumentException("A universe is required for save-time checks"));
       }
-      return (parseStrict(document, format, catalog, universe));
+      ///////////////////////////////////////////////////////////////////////
+      // one reading of the universe for the whole document, not one for    //
+      // each named permission, prefix and Deny it checks                   //
+      ///////////////////////////////////////////////////////////////////////
+      return (parseStrict(document, format, catalog, PolicyUniverse.once(universe)));
    }
 
 
