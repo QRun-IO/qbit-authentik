@@ -140,8 +140,10 @@ public final class PolicyPermissions
 
 
    /*******************************************************************************
-    ** The live universe of an instance (allPermissions, evaluated when a
-    ** symbolic term needs it, never cached).
+    ** The live universe of an instance: allPermissions, built again on EVERY
+    ** names() call and never cached, so instance changes are always visible.
+    ** PolicyRules reads it once per resolution (PolicyUniverse.once); a caller
+    ** that reads names() itself more than once should wrap it the same way.
     *******************************************************************************/
    public static PolicyUniverse universe(QInstance qInstance, Collection<String> additional)
    {
@@ -158,20 +160,23 @@ public final class PolicyPermissions
    public static Set<String> allPermissions(QInstance qInstance, Collection<String> additional)
    {
       Set<String> permissions = new TreeSet<>();
-      if(additional != null)
-      {
-         permissions.addAll(additional);
-      }
       if(qInstance != null)
       {
-         PolicyCatalog catalog = PolicyCatalog.of(qInstance);
-         permissions.addAll(catalog.availableNames());
-         permissions.addAll(catalog.permissionNames());
+         /////////////////////////////////////////////////////////////////////
+         // the catalog's names first: they are already sorted, so the set   //
+         // is built from them in one pass (the catalog is checked against   //
+         // the instance on every call; its names are not walked again)      //
+         /////////////////////////////////////////////////////////////////////
+         permissions.addAll(PolicyCatalog.of(qInstance).universeNames());
          permissions.addAll(hostPermissions(qInstance));
       }
       else
       {
          permissions.addAll(registeredHostPermissions(null));
+      }
+      if(additional != null)
+      {
+         permissions.addAll(additional);
       }
       for(IdentityPermission permission : IdentityPermission.values())
       {
