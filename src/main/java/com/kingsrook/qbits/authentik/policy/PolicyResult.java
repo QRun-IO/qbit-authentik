@@ -105,6 +105,10 @@ public record PolicyResult(PolicyRules rules, Set<String> granted, boolean unava
     ** policy never lets other sources through unfiltered. The other sources are
     ** not modified. NOT FOR SIGN-IN ASSEMBLY by this qbit's mappers (they use
     ** SessionPermissionRules.compute); it is for a host customizer's own sources.
+    **
+    ** This is a UNION: apply(session.getPermissions()) keeps everything the session
+    ** already held that no Deny covers. A host whose sessions take their permissions
+    ** from the policies alone must call replacement() instead.
     *******************************************************************************/
    public Set<String> apply(Collection<String> otherSources)
    {
@@ -119,5 +123,21 @@ public record PolicyResult(PolicyRules rules, Set<String> granted, boolean unava
       }
       rs.removeIf(rules::denies);
       return (rs);
+   }
+
+
+
+   /*******************************************************************************
+    ** The complete permission set of a session whose ONLY source is these
+    ** policies: exactly what they grant (Allow minus Deny) and nothing else, so
+    ** nothing the session held before survives. Empty when void or unavailable.
+    ** For a host that replaces the session's permissions at every authentication
+    ** ("permissions come only from the token"): session.setPermissions(replacement()).
+    ** Unlike apply(), it takes no other source, so it cannot union by accident.
+    ** The set is new on every call; the caller may keep or change it.
+    *******************************************************************************/
+   public Set<String> replacement()
+   {
+      return (apply(null));
    }
 }

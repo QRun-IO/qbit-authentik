@@ -235,9 +235,17 @@ public final class PolicyRules
       {
          return (rs);
       }
+
+      ////////////////////////////////////////////////////////////////////////
+      // every term expands against ONE reading of the universe: a live      //
+      // universe builds its names on each names() call, so reading it per   //
+      // term made the cost grow with the number of terms (one catalog check //
+      // and one full name set for each named permission of a role)          //
+      ////////////////////////////////////////////////////////////////////////
+      PolicyUniverse once = PolicyUniverse.once(universe);
       for(PolicyTerm term : allow)
       {
-         rs.addAll(term.expand(universe));
+         rs.addAll(term.expand(once));
       }
       return (rs);
    }
@@ -278,8 +286,9 @@ public final class PolicyRules
       {
          return (rs);
       }
-      Set<String> candidates = new TreeSet<>(universe.names());
-      candidates.addAll(allowed(universe));
+      PolicyUniverse once       = PolicyUniverse.once(universe);
+      Set<String>    candidates = new TreeSet<>(once.names());
+      candidates.addAll(allowed(once));
       for(String name : candidates)
       {
          if(denies(name))
