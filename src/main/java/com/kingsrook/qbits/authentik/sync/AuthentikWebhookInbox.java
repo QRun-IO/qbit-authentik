@@ -127,7 +127,7 @@ public final class AuthentikWebhookInbox
       {
          connection.setAutoCommit(false);
          try(var insert = connection.prepareStatement("INSERT INTO " + table
-            + " (event_pk,payload_json,status,attempts,received_at) VALUES (?,?,'PENDING',0,CURRENT_TIMESTAMP)"))
+            + " (event_pk,payload_json,status,attempts,received_at,create_date,modify_date) VALUES (?,?,'PENDING',0,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
          {
             insert.setString(1, validated.eventPk());
             insert.setString(2, payload);
@@ -178,7 +178,7 @@ public final class AuthentikWebhookInbox
          {
             Instant now = now(connection);
             try(var expired = connection.prepareStatement("UPDATE " + table
-               + " SET status='FAILED',processed_at=?,lease_owner=NULL,lease_until=NULL,error_code='LEASE_EXPIRED'"
+               + " SET modify_date=CURRENT_TIMESTAMP,status='FAILED',processed_at=?,lease_owner=NULL,lease_until=NULL,error_code='LEASE_EXPIRED'"
                + " WHERE status='PROCESSING' AND lease_until<=? AND attempts>=?"))
             {
                expired.setTimestamp(1, Timestamp.from(now));
@@ -206,7 +206,7 @@ public final class AuthentikWebhookInbox
             for(Claim candidate : candidates)
             {
                try(var update = connection.prepareStatement("UPDATE " + table
-                  + " SET status='PROCESSING',attempts=attempts+1,lease_owner=?,lease_until=?,error_code=NULL"
+                  + " SET modify_date=CURRENT_TIMESTAMP,status='PROCESSING',attempts=attempts+1,lease_owner=?,lease_until=?,error_code=NULL"
                   + " WHERE id=? AND " + eligible))
                {
                   update.setString(1, candidate.token());
@@ -333,7 +333,7 @@ public final class AuthentikWebhookInbox
             boolean renew = "RENEW".equals(outcome);
             boolean defer = "DEFER".equals(outcome);
             boolean retry = defer || ("FAILED".equals(outcome) && claim.attempt() < MAX_ATTEMPTS);
-            String sql = renew ? " SET lease_until=?" : " SET status=?,processed_at=?,next_attempt_at=?,lease_owner=NULL,lease_until=NULL,error_code=?"
+            String sql = renew ? " SET modify_date=CURRENT_TIMESTAMP,lease_until=?" : " SET modify_date=CURRENT_TIMESTAMP,status=?,processed_at=?,next_attempt_at=?,lease_owner=NULL,lease_until=NULL,error_code=?"
                + (defer ? ",attempts=attempts-1" : "");
             try(var update = connection.prepareStatement("UPDATE " + table + sql + " WHERE id=? AND lease_owner=? AND status='PROCESSING' AND lease_until>?"))
             {

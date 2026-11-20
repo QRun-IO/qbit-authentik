@@ -114,7 +114,7 @@ public final class AuthentikSessionBindings
             throw (new IllegalArgumentException("Session binding has already expired."));
          }
          try(var insert = connection.prepareStatement("INSERT INTO " + table
-            + " (session_hash,issuer_fingerprint,user_pk,user_uuid,user_reference,expires_at,revoked) VALUES (?,?,?,?,?,?,FALSE)"))
+            + " (session_hash,issuer_fingerprint,user_pk,user_uuid,user_reference,expires_at,revoked,create_date,modify_date) VALUES (?,?,?,?,?,?,FALSE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
          {
             insert.setString(1, key);
             insert.setString(2, digest(config.getApiRoot()));
@@ -169,7 +169,7 @@ public final class AuthentikSessionBindings
          connection.setAutoCommit(false);
          // A logout arriving before a delayed login must still leave a tombstone.
          try(var insert = connection.prepareStatement("INSERT INTO " + table
-            + " (session_hash,issuer_fingerprint,expires_at,revoked) VALUES (?,?,?,TRUE)"))
+            + " (session_hash,issuer_fingerprint,expires_at,revoked,create_date,modify_date) VALUES (?,?,?,TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
          {
             insert.setString(1, key);
             insert.setString(2, digest(config.getApiRoot()));
@@ -185,7 +185,7 @@ public final class AuthentikSessionBindings
                throw (failure);
             }
          }
-         try(var update = connection.prepareStatement("UPDATE " + table + " SET revoked=TRUE WHERE session_hash=?"))
+         try(var update = connection.prepareStatement("UPDATE " + table + " SET modify_date=CURRENT_TIMESTAMP,revoked=TRUE WHERE session_hash=?"))
          {
             update.setString(1, key);
             update.executeUpdate();

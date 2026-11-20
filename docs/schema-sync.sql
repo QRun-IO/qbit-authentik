@@ -7,6 +7,8 @@
 CREATE TABLE authentik_user_mirror
 (
    id SERIAL PRIMARY KEY,
+   create_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
+   modify_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
    pk INTEGER NOT NULL UNIQUE,
    uuid VARCHAR(64),
    username VARCHAR(255) NOT NULL UNIQUE,
@@ -35,6 +37,8 @@ CREATE TABLE authentik_user_mirror
 CREATE TABLE authentik_group_mirror
 (
    id SERIAL PRIMARY KEY,
+   create_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
+   modify_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
    pk VARCHAR(64) NOT NULL UNIQUE,
    name VARCHAR(255),
    parent_pks TEXT,
@@ -47,6 +51,8 @@ CREATE TABLE authentik_group_mirror
 CREATE TABLE authentik_membership_mirror
 (
    id SERIAL PRIMARY KEY,
+   create_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
+   modify_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
    user_pk INTEGER NOT NULL,
    group_pk VARCHAR(64) NOT NULL,
    group_name VARCHAR(255),
@@ -58,6 +64,8 @@ CREATE INDEX idx_authentik_membership_mirror_group ON authentik_membership_mirro
 CREATE TABLE authentik_webhook_inbox
 (
    id SERIAL PRIMARY KEY,
+   create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+   modify_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
    event_pk VARCHAR(64) NOT NULL UNIQUE,
    payload_json TEXT NOT NULL,
    status VARCHAR(30) NOT NULL,
@@ -75,6 +83,8 @@ CREATE INDEX idx_authentik_webhook_inbox_retention ON authentik_webhook_inbox (r
 CREATE TABLE authentik_sync_state
 (
    id SERIAL PRIMARY KEY,
+   create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+   modify_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
    sync_key VARCHAR(64) NOT NULL UNIQUE,
    watermark TIMESTAMP WITH TIME ZONE,
    last_full_sync TIMESTAMP WITH TIME ZONE,
@@ -88,6 +98,8 @@ CREATE TABLE authentik_sync_state
 CREATE TABLE authentik_session_binding
 (
    id SERIAL PRIMARY KEY,
+   create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+   modify_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
    session_hash VARCHAR(64) NOT NULL UNIQUE,
    issuer_fingerprint VARCHAR(64) NOT NULL,
    user_pk INTEGER,
@@ -105,6 +117,8 @@ CREATE INDEX idx_authentik_session_binding_expiry ON authentik_session_binding (
 CREATE TABLE authentik_invitation_assignment
 (
    id SERIAL PRIMARY KEY,
+   create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+   modify_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
    reference VARCHAR(36) NOT NULL UNIQUE,
    scope_fingerprint VARCHAR(64) NOT NULL,
    invitation_id VARCHAR(36) UNIQUE,
