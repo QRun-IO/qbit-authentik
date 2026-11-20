@@ -1,5 +1,13 @@
 # Upgrading qbit-authentik
 
+## Standard create and modify dates on every stored table (unreleased)
+
+Every table the qbit stores in the host's database now declares `createDate` and `modifyDate` as `DATE_TIME`, not editable, maintained by QQQ (`DynamicDefaultValueBehavior.CREATE_DATE` and `MODIFY_DATE`). The tables are `authentik_admin_action`, `authentik_approval_request`, `authentik_policy`, `authentik_token_scope` and the opt-in sync tables (`authentik_user_mirror`, `authentik_group_mirror`, `authentik_membership_mirror`, `authentik_webhook_inbox`, `authentik_sync_state`, `authentik_session_binding`, `authentik_invitation_assignment`). The tables served live from the identity provider's API hold no rows of their own and are unchanged. Approval and audit content, who may approve what, and what is recorded of a decision do not change.
+
+Run `docs/schema-upgrade-table-standard-dates.sql` against the host database BEFORE deploying this release. It is repeatable and safe while the previous release is still running: the new columns have a default of the current time, so the previous release's inserts keep working, and a non-volatile default does not rewrite the table on PostgreSQL 11 or later. Existing rows get their own creation time where the table has one (`created_at`, `received_at`) and otherwise the time of the migration. `authentik_admin_action`, `authentik_approval_request` and `authentik_policy` already had both columns in `docs/schema.sql`; `authentik_token_scope` and the seven sync tables did not. `docs/schema.sql` and `docs/schema-sync.sql` now create the columns for new installs.
+
+Column names are the snake_case of the field names (`create_date`, `modify_date`; the sync tables name their columns explicitly). The sync tables the qbit writes with its own SQL (inbox, sync state, session binding, invitation assignment) set `create_date` on insert and `modify_date` on every insert and update in that SQL; QQQ's own insert and update actions maintain the rest. A host that adds or replaces a writer of these tables must do the same.
+
 ## Policy format 1.1.0 (unreleased)
 
 1. The default `PolicyVersion` is `1.1.0`. Documents stored as `1.0.0` stop parsing (they grant nothing, and one invalid document voids ALL of a user's policies). Either rewrite the stored documents and the claim expression to `1.1.0`, or keep `policyVersion("1.0.0")` in the config and the claim expression.

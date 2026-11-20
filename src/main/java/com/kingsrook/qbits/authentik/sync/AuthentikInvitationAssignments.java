@@ -111,7 +111,7 @@ public final class AuthentikInvitationAssignments
          .put("flow", flow).put("reason", reason).put("groups", groups);
       String reference = UUID.randomUUID().toString();
       try(var connection = connections.open(); var statement = connection.prepareStatement("INSERT INTO " + table
-         + " (reference,scope_fingerprint,status,payload_json,created_at,expires_at) VALUES (?,?,'WAITING',?,?,?)"))
+         + " (reference,scope_fingerprint,status,payload_json,created_at,expires_at,create_date,modify_date) VALUES (?,?,'WAITING',?,?,?,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
       {
          Instant now = AuthentikSyncLease.now(connection);
          statement.setString(1, reference);
@@ -460,7 +460,7 @@ public final class AuthentikInvitationAssignments
       {
          return (false);
       }
-      try(var statement = connection.prepareStatement("UPDATE " + table + " SET invitation_id=?,status=?,payload_json=? WHERE reference=?"))
+      try(var statement = connection.prepareStatement("UPDATE " + table + " SET modify_date=CURRENT_TIMESTAMP,invitation_id=?,status=?,payload_json=? WHERE reference=?"))
       {
          statement.setString(1, row.invitationId);
          statement.setString(2, row.status);

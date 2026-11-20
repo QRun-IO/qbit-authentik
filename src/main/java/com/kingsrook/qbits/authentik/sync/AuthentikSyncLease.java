@@ -89,7 +89,7 @@ public final class AuthentikSyncLease
       try(var connection = connections.open())
       {
          connection.setAutoCommit(false);
-         try(var insert = connection.prepareStatement("INSERT INTO " + table + " (sync_key) VALUES ('directory')"))
+         try(var insert = connection.prepareStatement("INSERT INTO " + table + " (sync_key,create_date,modify_date) VALUES ('directory',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)"))
          {
             insert.executeUpdate();
             connection.commit();
@@ -125,7 +125,7 @@ public final class AuthentikSyncLease
             }
             Instant started = now(connection);
             Claim claim = new Claim(UUID.randomUUID().toString(), started, watermark, fingerprint, sameScope);
-            try(var update = connection.prepareStatement("UPDATE " + table + " SET lease_owner=?,lease_until=? WHERE sync_key='directory'"))
+            try(var update = connection.prepareStatement("UPDATE " + table + " SET modify_date=CURRENT_TIMESTAMP,lease_owner=?,lease_until=? WHERE sync_key='directory'"))
             {
                update.setString(1, claim.owner());
                update.setTimestamp(2, Timestamp.from(started.plus(duration)));
@@ -157,7 +157,7 @@ public final class AuthentikSyncLease
                connection.rollback();
                return (false);
             }
-            try(var update = connection.prepareStatement("UPDATE " + table + " SET lease_until=? WHERE sync_key='directory'"))
+            try(var update = connection.prepareStatement("UPDATE " + table + " SET modify_date=CURRENT_TIMESTAMP,lease_until=? WHERE sync_key='directory'"))
             {
                update.setTimestamp(1, Timestamp.from(now(connection).plus(duration)));
                update.executeUpdate();
@@ -201,7 +201,7 @@ public final class AuthentikSyncLease
       {
          return (false);
       }
-      try(var update = connection.prepareStatement("UPDATE " + table + " SET watermark=?,scope_fingerprint=?,"
+      try(var update = connection.prepareStatement("UPDATE " + table + " SET modify_date=CURRENT_TIMESTAMP,watermark=?,scope_fingerprint=?,"
          + (full ? "last_full_sync=?," : "") + "lease_owner=NULL,lease_until=NULL WHERE sync_key='directory'"))
       {
          update.setTimestamp(1, Timestamp.from(claim.startedAt()));
@@ -222,7 +222,7 @@ public final class AuthentikSyncLease
       try(var connection = connections.open())
       {
          connection.setAutoCommit(false);
-         try(var update = connection.prepareStatement("UPDATE " + table + " SET lease_owner=NULL,lease_until=NULL WHERE sync_key='directory' AND lease_owner=?"))
+         try(var update = connection.prepareStatement("UPDATE " + table + " SET modify_date=CURRENT_TIMESTAMP,lease_owner=NULL,lease_until=NULL WHERE sync_key='directory' AND lease_owner=?"))
          {
             update.setString(1, claim.owner());
             update.executeUpdate();
@@ -246,7 +246,7 @@ public final class AuthentikSyncLease
       {
          return (false);
       }
-      try(var update = connection.prepareStatement("UPDATE " + table + " SET lease_owner=NULL,lease_until=NULL WHERE sync_key='directory'"))
+      try(var update = connection.prepareStatement("UPDATE " + table + " SET modify_date=CURRENT_TIMESTAMP,lease_owner=NULL,lease_until=NULL WHERE sync_key='directory'"))
       {
          return (update.executeUpdate() == 1);
       }
