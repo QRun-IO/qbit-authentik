@@ -74,6 +74,8 @@ CREATE TABLE authentik_policy
 CREATE TABLE authentik_token_scope
 (
    id                SERIAL PRIMARY KEY,
+   create_date        TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
+   modify_date        TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now(),
    token_identifier  VARCHAR(255) NOT NULL,
    owner_username    VARCHAR(255),
    owner_pk          INTEGER,
