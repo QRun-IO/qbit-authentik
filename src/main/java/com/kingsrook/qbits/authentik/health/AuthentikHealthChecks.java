@@ -25,12 +25,14 @@ import java.util.Locale;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import com.kingsrook.qbits.authentik.AuthentikQBitConfig;
+import com.kingsrook.qbits.authentik.AuthentikSessionPolicy;
 import com.kingsrook.qbits.authentik.client.AuthentikActionUtil;
 import com.kingsrook.qbits.authentik.client.AuthentikJson;
 import com.kingsrook.qbits.authentik.client.AuthentikTokenBroker;
 import com.kingsrook.qbits.authentik.drift.AuthentikDriftReport;
 import com.kingsrook.qbits.authentik.drift.DriftFinding;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException;
 import com.kingsrook.qqq.backend.core.health.HealthCategory;
 import com.kingsrook.qqq.backend.core.health.HealthCheckKind;
 import com.kingsrook.qqq.backend.core.health.HealthCheckMetaData;
@@ -69,13 +71,24 @@ public final class AuthentikHealthChecks
       // the token broker is only used when tokens are on; with tokens off a registered check        //
       // could only ever report UNKNOWN "not configured", and core cannot remove a registered check. //
       /////////////////////////////////////////////////////////////////////////////////////////////////
-      List<String> names = Boolean.TRUE.equals(config.getTokensEnabled())
-         ? List.of("api", "api_token", "mapper", "token_broker") : List.of("api", "api_token", "mapper");
+      List<String> names = new ArrayList<>(List.of("api", "api_token", "mapper"));
+      if(Boolean.TRUE.equals(config.getTokensEnabled()))
+      {
+         names.add("token_broker");
+      }
+      ///////////////////////////////////////////////////////////////////////////////////
+      // only a host that states a session policy has something to compare the        //
+      // provider with; hourly, because a blueprint apply can change the provider.    //
+      ///////////////////////////////////////////////////////////////////////////////////
+      if(config.getSessionPolicy() != null)
+      {
+         names.add("session_policy");
+      }
       for(String name : names)
       {
          registry.withCheck(new HealthCheckMetaData().withName("authentik." + name).withLabel("Authentik " + name)
             .withComponent("authentik").withCategory(HealthCategory.IDENTITY).withKind(HealthCheckKind.DEPENDENCY)
-            .withIntervalSeconds(name.equals("api") || name.equals("token_broker") ? 300 : 21600)
+            .withIntervalSeconds(name.equals("api") || name.equals("token_broker") ? 300 : name.equals("session_policy") ? 3600 : 21600)
             .withTimeoutMs(10000).withCheckInstance(input ->
             {
                try
@@ -87,6 +100,7 @@ public final class AuthentikHealthChecks
                      case "api" -> outcome = api(util, config);
                      case "api_token" -> outcome = apiToken(util, Instant.now());
                      case "mapper" -> outcome = mapper(util, config);
+                     case "session_policy" -> outcome = sessionPolicy(util, config);
                      default -> outcome = tokenBroker(util, config);
                   }
                   return (Instant.now().isBefore(input.getDeadline()) && !Thread.currentThread().isInterrupted()
@@ -226,6 +240,52 @@ public final class AuthentikHealthChecks
             .withValue("findingCodes", String.join(",", codes))
             .withValue("flaggedGroups", truncate(String.join(", ", byGroup.keySet()), 500))
             .withValue("summary", truncate(summary, 500))));
+   }
+
+
+
+   /*******************************************************************************
+    ** The session policy the host states in code against what the app's Authentik
+    ** provider really does. Read only: a difference is reported, never corrected
+    ** here, because the provider is owned by its own configuration (a blueprint).
+    ** Not being able to read the provider is DOWN: the policy is then unverified.
+    *******************************************************************************/
+   static HealthCheckOutcome sessionPolicy(AuthentikActionUtil util, AuthentikQBitConfig config) throws QException
+   {
+      AuthentikSessionPolicy policy  = config.getSessionPolicy();
+      HealthDetails          details = new HealthDetails()
+         .withValue("idleTimeoutSeconds", policy.getIdleTimeoutSeconds())
+         .withValue("absoluteMaximumSeconds", policy.getAbsoluteMaximumSeconds())
+         .withValue("renewEverySeconds", policy.getAccessTokenSeconds());
+
+      ///////////////////////////////////////////////////////////////////////////////////
+      // Authentik answers 403 to an account that may view no provider at all, and an //
+      // empty list to one that may view others but not this one: both are unverified //
+      ///////////////////////////////////////////////////////////////////////////////////
+      List<JSONObject> providers;
+      try
+      {
+         providers = util.getOAuth2ProviderValidity(config.getAppClientId());
+      }
+      catch(QPermissionDeniedException e)
+      {
+         providers = List.of();
+      }
+      if(providers.size() != 1)
+      {
+         return (HealthCheckOutcome.down(providers.isEmpty()
+            ? "Session policy unverified: the service account cannot view the app's OAuth2 provider (grant view_oauth2provider on that provider)"
+            : "Session policy unverified: more than one OAuth2 provider has the app's client id").withDetails(details));
+      }
+
+      List<String> differences = policy.differencesFrom(providers.getFirst());
+      if(differences.isEmpty())
+      {
+         return (HealthCheckOutcome.up("Authentik provider matches the session policy").withDetails(details));
+      }
+      String summary = truncate(String.join("; ", differences), 500);
+      return (HealthCheckOutcome.degraded(truncate("Authentik provider differs from the session policy: " + summary, 500))
+         .withDetails(details.withValue("differences", summary)));
    }
 
 

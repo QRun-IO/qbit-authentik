@@ -218,6 +218,34 @@ public class AuthentikActionUtil extends BaseAPIActionUtil
 
 
    /*******************************************************************************
+    ** The validity settings and grant types of the OAuth2 providers with this
+    ** client id (one, when the service account may view the app's provider; none
+    ** otherwise). Every other field of the provider, its client secret included,
+    ** is dropped here: it is never returned to a caller, and response bodies are
+    ** not logged. Health probes (the only caller) also bypass the response cache.
+    *******************************************************************************/
+   public List<JSONObject> getOAuth2ProviderValidity(String clientId) throws QException
+   {
+      runtime().getGuard().checkHealth();
+      List<JSONObject> rs = new ArrayList<>();
+      for(JSONObject provider : getAllPages("/providers/oauth2/?client_id=" + java.net.URLEncoder.encode(clientId, StandardCharsets.UTF_8), 2))
+      {
+         JSONObject validity = new JSONObject();
+         for(String field : List.of("access_token_validity", "refresh_token_validity", "refresh_token_threshold", "grant_types"))
+         {
+            if(provider.has(field) && !provider.isNull(field))
+            {
+               validity.put(field, provider.get(field));
+            }
+         }
+         rs.add(validity);
+      }
+      return (rs);
+   }
+
+
+
+   /*******************************************************************************
     ** Broker credentials use the same secret-safe request loop as token exchange.
     *******************************************************************************/
    JSONObject requestBrokerCredentials(HttpPost request) throws QException
