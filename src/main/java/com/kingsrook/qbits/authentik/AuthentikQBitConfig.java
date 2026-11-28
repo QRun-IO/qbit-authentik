@@ -28,6 +28,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.kingsrook.qbits.authentik.policy.PolicyFormat;
 import com.kingsrook.qqq.backend.core.instances.QMetaDataVariableInterpreter;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2AuthenticationMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitConfig;
 import com.kingsrook.qqq.backend.core.utils.StringUtils;
 
@@ -71,6 +72,7 @@ public class AuthentikQBitConfig implements QBitConfig
    private String appPublicUrl = null;
    private String authentikPublicUrl = null;
    private String appClientId = null;
+   private AuthentikSessionPolicy sessionPolicy = null;
    private Integer tokenUnusedDays = 60;
    private String serviceAccountTokenLifetime = "days=365";
    private com.kingsrook.qbits.authentik.client.AuthentikSubjectTokenSource subjectTokenSource = new com.kingsrook.qbits.authentik.client.OAuth2SubjectTokenSource();
@@ -281,6 +283,28 @@ public class AuthentikQBitConfig implements QBitConfig
       if(throttleRequestsPerSecond != null && throttleRequestsPerSecond == 0)
       {
          errors.add("throttleRequestsPerSecond must be at least 1");
+      }
+
+      ////////////////////////////////////////////////////////////////////////////////////
+      // a stated session policy must be one the instance really enforces: the numbers  //
+      // make sense, the app's provider can be found, and the OAuth2 authentication     //
+      // carries the absolute maximum and can renew (refresh tokens, offline_access).   //
+      ////////////////////////////////////////////////////////////////////////////////////
+      if(sessionPolicy != null)
+      {
+         errors.addAll(sessionPolicy.problems());
+         if(!StringUtils.hasContent(getAppClientId()))
+         {
+            errors.add("sessionPolicy needs appClientId (the OAuth2 client id of the app's Authentik provider)");
+         }
+         if(qInstance != null && qInstance.getAuthentication() instanceof OAuth2AuthenticationMetaData oauth2)
+         {
+            errors.addAll(sessionPolicy.differencesFrom(oauth2));
+         }
+         else
+         {
+            errors.add("sessionPolicy needs the instance's OAuth2 authentication to be set before the qbit is produced");
+         }
       }
    }
 
@@ -545,6 +569,7 @@ public class AuthentikQBitConfig implements QBitConfig
          + ", appPublicUrl=" + appPublicUrl
          + ", authentikPublicUrl=" + authentikPublicUrl
          + ", appClientId=" + appClientId
+         + ", sessionPolicy=" + sessionPolicy
          + ", tokenUnusedDays=" + tokenUnusedDays
          + ", serviceAccountTokenLifetime=" + serviceAccountTokenLifetime
          + ", features=" + features + ", readOnly=" + readOnly + ", apiToken=" + (StringUtils.hasContent(apiToken) ? "******" : "(unset)") + "}");
@@ -1892,6 +1917,38 @@ public class AuthentikQBitConfig implements QBitConfig
    public AuthentikQBitConfig withAppClientId(String appClientId)
    {
       this.appClientId = appClientId;
+      return (this);
+   }
+
+
+
+   /*******************************************************************************
+    ** Getter for sessionPolicy: how long a sign-in lasts (null = not stated; the
+    ** qbit then neither validates nor health-checks session lifetime).
+    *******************************************************************************/
+   public AuthentikSessionPolicy getSessionPolicy()
+   {
+      return (this.sessionPolicy);
+   }
+
+
+
+   /*******************************************************************************
+    ** Setter for sessionPolicy.
+    *******************************************************************************/
+   public void setSessionPolicy(AuthentikSessionPolicy sessionPolicy)
+   {
+      this.sessionPolicy = sessionPolicy;
+   }
+
+
+
+   /*******************************************************************************
+    ** Fluent setter for sessionPolicy.
+    *******************************************************************************/
+   public AuthentikQBitConfig withSessionPolicy(AuthentikSessionPolicy sessionPolicy)
+   {
+      this.sessionPolicy = sessionPolicy;
       return (this);
    }
 
