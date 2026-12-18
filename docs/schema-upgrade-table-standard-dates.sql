@@ -1,10 +1,9 @@
 -- Upgrade for hosts that created the qbit's tables from an earlier docs/schema.sql and docs/schema-sync.sql:
 -- adds the standard create_date and modify_date columns to the tables that lack them. PostgreSQL syntax.
 -- Run it BEFORE deploying the release that declares the fields. Replace authentik_ with the configured table
--- prefix when applicable. Every statement is repeatable (IF NOT EXISTS) and safe while the previous release
--- is still running against the same database: the columns have a default, so the previous release's inserts
--- (which name neither column) keep working, and adding a column with a default that is not volatile
--- (a constant, or now(), which is evaluated once) does not rewrite the table on PostgreSQL 11 or later.
+-- prefix when applicable. Run in one transaction so other writers only see the final defaults and
+-- constraints. The three historical backfills update only missing values. A retry preserves later edits.
+-- Hosts without the optional sync tables should stop at the sync section below.
 --
 -- authentik_admin_action, authentik_approval_request and authentik_policy already have both columns: nothing to do.
 --
@@ -17,11 +16,18 @@
 -- The names are the snake_case of the field names (createDate, modifyDate); a host that does not derive
 -- snake_case column names must use its own spelling.
 
-ALTER TABLE authentik_token_scope ADD COLUMN IF NOT EXISTS create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
-ALTER TABLE authentik_token_scope ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
-UPDATE authentik_token_scope SET create_date = created_at WHERE created_at IS NOT NULL;
-UPDATE authentik_token_scope SET modify_date = COALESCE(rotated_at, created_at) WHERE COALESCE(rotated_at, created_at) IS NOT NULL;
+ALTER TABLE authentik_token_scope ADD COLUMN IF NOT EXISTS create_date TIMESTAMP WITH TIME ZONE;
+ALTER TABLE authentik_token_scope ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP WITH TIME ZONE;
+UPDATE authentik_token_scope
+   SET create_date = COALESCE(create_date, created_at, now()),
+       modify_date = COALESCE(modify_date, rotated_at, created_at, now())
+ WHERE create_date IS NULL OR modify_date IS NULL;
+ALTER TABLE authentik_token_scope ALTER COLUMN create_date SET DEFAULT now();
+ALTER TABLE authentik_token_scope ALTER COLUMN modify_date SET DEFAULT now();
+ALTER TABLE authentik_token_scope ALTER COLUMN create_date SET NOT NULL;
+ALTER TABLE authentik_token_scope ALTER COLUMN modify_date SET NOT NULL;
 
+-- Optional sync tables from docs/schema-sync.sql
 ALTER TABLE authentik_user_mirror ADD COLUMN IF NOT EXISTS create_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC');
 ALTER TABLE authentik_user_mirror ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC');
 
@@ -31,9 +37,16 @@ ALTER TABLE authentik_group_mirror ADD COLUMN IF NOT EXISTS modify_date TIMESTAM
 ALTER TABLE authentik_membership_mirror ADD COLUMN IF NOT EXISTS create_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC');
 ALTER TABLE authentik_membership_mirror ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC');
 
-ALTER TABLE authentik_webhook_inbox ADD COLUMN IF NOT EXISTS create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
-ALTER TABLE authentik_webhook_inbox ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
-UPDATE authentik_webhook_inbox SET create_date = received_at, modify_date = COALESCE(processed_at, received_at);
+ALTER TABLE authentik_webhook_inbox ADD COLUMN IF NOT EXISTS create_date TIMESTAMP WITH TIME ZONE;
+ALTER TABLE authentik_webhook_inbox ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP WITH TIME ZONE;
+UPDATE authentik_webhook_inbox
+   SET create_date = COALESCE(create_date, received_at),
+       modify_date = COALESCE(modify_date, processed_at, received_at)
+ WHERE create_date IS NULL OR modify_date IS NULL;
+ALTER TABLE authentik_webhook_inbox ALTER COLUMN create_date SET DEFAULT now();
+ALTER TABLE authentik_webhook_inbox ALTER COLUMN modify_date SET DEFAULT now();
+ALTER TABLE authentik_webhook_inbox ALTER COLUMN create_date SET NOT NULL;
+ALTER TABLE authentik_webhook_inbox ALTER COLUMN modify_date SET NOT NULL;
 
 ALTER TABLE authentik_sync_state ADD COLUMN IF NOT EXISTS create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
 ALTER TABLE authentik_sync_state ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
@@ -41,6 +54,13 @@ ALTER TABLE authentik_sync_state ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP 
 ALTER TABLE authentik_session_binding ADD COLUMN IF NOT EXISTS create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
 ALTER TABLE authentik_session_binding ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
 
-ALTER TABLE authentik_invitation_assignment ADD COLUMN IF NOT EXISTS create_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
-ALTER TABLE authentik_invitation_assignment ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT now();
-UPDATE authentik_invitation_assignment SET create_date = created_at, modify_date = created_at;
+ALTER TABLE authentik_invitation_assignment ADD COLUMN IF NOT EXISTS create_date TIMESTAMP WITH TIME ZONE;
+ALTER TABLE authentik_invitation_assignment ADD COLUMN IF NOT EXISTS modify_date TIMESTAMP WITH TIME ZONE;
+UPDATE authentik_invitation_assignment
+   SET create_date = COALESCE(create_date, created_at),
+       modify_date = COALESCE(modify_date, created_at)
+ WHERE create_date IS NULL OR modify_date IS NULL;
+ALTER TABLE authentik_invitation_assignment ALTER COLUMN create_date SET DEFAULT now();
+ALTER TABLE authentik_invitation_assignment ALTER COLUMN modify_date SET DEFAULT now();
+ALTER TABLE authentik_invitation_assignment ALTER COLUMN create_date SET NOT NULL;
+ALTER TABLE authentik_invitation_assignment ALTER COLUMN modify_date SET NOT NULL;

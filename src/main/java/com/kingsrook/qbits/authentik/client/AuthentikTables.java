@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -19,8 +24,8 @@ package com.kingsrook.qbits.authentik.client;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
+import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.QFieldType;
 import static com.kingsrook.qbits.authentik.client.AuthentikJson.at;
 import static com.kingsrook.qbits.authentik.client.AuthentikJson.attributeList;

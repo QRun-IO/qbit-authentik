@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -69,7 +74,7 @@ class PermissionScaleTest
             assertThat(results.get(i).get()).isEqualTo(i + 1);
          }
       }
-      System.out.println("Resolver scale: 1000 users, 1000 ancestry levels, 4 readers, " + ((System.nanoTime() - started) / 1_000_000) + " ms");
+      System.getLogger(PermissionScaleTest.class.getName()).log(System.Logger.Level.INFO, "Resolver scale: 1000 users, 1000 ancestry levels, 4 readers, " + ((System.nanoTime() - started) / 1_000_000) + " ms");
       groups.get(0).put("parents", new JSONArray().put("g999"));
       assertThat(new EffectivePermissionResolver(GroupGraph.fromGroups(groups), catalog).resolveUser(1).sessionPermissions()).hasSize(1000);
       groups.get(0).put("parents", new JSONArray()).put("attributes", new JSONObject());

@@ -1,5 +1,33 @@
 # 1.0 production release acceptance
 
+## Two-process verification on 2026-12-17
+
+The `0.1.0-RC.16` candidate passed 659 unit tests and 113 integration tests
+with zero skips using Java 21, QQQ `4.3.0-RC.1` and the Maven wrapper with
+`CI=true`. JaCoCo measured 93.40% instruction coverage. The focused test
+also passed independently and is counted once in the full suite.
+
+The [session storage check](SESSION-IDENTITY.md#session-storage-failure-and-recovery)
+uses two JVMs on one machine, Authentik 2026.8.3 and a separate PostgreSQL 16
+host database. A successful logout prevented bearer replay across processes
+and after replacement. A failed logout required a retry after storage recovery.
+Interactive provider logout, separately deployed hosts, devices and connected
+CI remain open.
+
+## Earlier local QQQ 4.3 verification on 2026-12-17
+
+The current `0.1.0-RC.16` candidate passed 659 unit tests and 112 integration tests with zero skips after the fixture and migration edits. The Maven wrapper ran with `CI=true`, Java 21, QQQ `4.3.0-RC.1`, Authentik 2026.8.3, PostgreSQL and Mailpit. JaCoCo measured 93.39% instruction coverage.
+
+The new live test deletes an app password directly in Authentik. After a 61-second wait, both the existing session and a replay of the same signed bearer had no permissions. A separate password for the same user retained access. The test uses two module instances in one JVM, a shared H2 mirror and a one-hour response cache. It verifies denial at that check. It does not measure the earliest denial time or verify interactive sign-out on independently deployed hosts.
+
+## Previous local verification on 2026-12-16
+
+The `0.1.0-RC.16` candidate on QQQ `4.3.0-RC.1` passed the wrapper build with `CI=true`, Docker and Authentik 2026.8.3. All 659 unit tests and 111 live integration tests passed with zero skips. This included blueprint bootstrap, reapplication, schema drift, invitation enrollment, token contracts, session policy, and the PostgreSQL mirror and webhook tests. JaCoCo measured 93.39% instruction coverage and 100% class coverage. After the test fixtures and date migration changed, the complete unit suite passed again. The live suite predates those final changes.
+
+A disposable PostgreSQL 16 rehearsal of the [date migration](schema-upgrade-table-standard-dates.sql) used both host schemas from the parent of `7230bd9`. An initial retry overwrote newer modification timestamps. The corrected script preserved subsequent edits to the token scope, webhook inbox and invitation assignment tables. Inserts omitting the new columns still worked. See [the upgrade guide](../UPGRADE.md) for transaction boundaries.
+
+This evidence covers the local backend. Host staging, interactive sign-out, device clients, remote CI, release approval and the remaining functional acceptance items below are still open. Publication is disabled.
+
 ## RC checkpoint approved 2026-11-05
 
 The user approved committing, pushing and merging the current backend and companion

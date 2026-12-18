@@ -1,7 +1,8 @@
 /*
- * Copyright 2026 Kingsrook, LLC
+ * Copyright (c) 2026 Kingsrook, LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+
 package com.kingsrook.qbits.authentik.admin;
 
 import java.nio.charset.StandardCharsets;
@@ -62,7 +63,9 @@ public final class AuthentikInvitationFlow
                   require(write == null);
                   write = binding;
                }
-               default -> { }
+               default ->
+               {
+               }
             }
          }
          require(invitation != null && write != null && invitation.getInt("order") < write.getInt("order"));

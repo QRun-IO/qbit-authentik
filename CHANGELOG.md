@@ -4,6 +4,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+- Local `0.1.0-RC.16` uses QQQ `4.3.0-RC.1`, QBit parent `3.0.0-RC.1`, Checkstyle 14 and strict UI API routes in both unit and integration tests.
+- The host date upgrade preserves existing timestamps on retry. Run it in one transaction. See [UPGRADE.md](UPGRADE.md).
+- Contract diagnostics omit raw provider logs, task payloads and event user/context objects.
+
 - Every table the qbit stores now has the standard `createDate` and `modifyDate` (`DATE_TIME`, not editable, `CREATE_DATE` and `MODIFY_DATE` behaviours): `authentik_token_scope` and the seven sync tables gain them; the others already had the columns and gain the behaviours. The qbit's own SQL writers (webhook inbox, sync state, session binding, invitation assignment) set `create_date` on insert and `modify_date` on every insert and update. New `docs/schema-upgrade-table-standard-dates.sql` (run before deploying; see UPGRADE.md). No change to approval, audit or permission behaviour.
 
 - **Session policy** (README "Session policy"): `AuthentikSessionPolicy` states an idle timeout, an absolute maximum and the access-token lifetime in host code (`AuthentikQBitConfig.withSessionPolicy`, with `appClientId`). Numbers that cannot be enforced, missing refresh tokens or `offline_access`, and a `maxSessionLifetimeSeconds` that differs are configuration errors; `applyTo(OAuth2AuthenticationMetaData)` sets the maximum. The new `authentik.session_policy` health check (hourly, only when a policy is stated) reads the app's OAuth2 provider (`GET /providers/oauth2/?client_id=`, validity settings and grant types only) and is DEGRADED when `access_token_validity`, `refresh_token_validity` or `refresh_token_threshold` differ, DOWN when the service account cannot view the provider. Nothing is written to Authentik. The service-account role needs `view_oauth2provider` as an object permission on the app's provider only. `SessionPolicyContractIT` proves the read and the grant on Authentik 2026.8.3. No schema change; hosts that state no policy are unaffected.

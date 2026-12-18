@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -176,7 +181,9 @@ class QbitReadContractIT
       }
       QContext.init(qInstance, new com.kingsrook.qqq.backend.core.model.session.QSystemUserSession(qInstance));
       var probe = client.syncUser(probePk);
-      var metrics = client.syncMetrics(probe, () -> { });
+      var metrics = client.syncMetrics(probe, () ->
+      {
+      });
       assertThat(metrics.mfaDeviceCount()).isZero();
       assertThat(metrics.failedLogins24h()).isZero();
       String fixture = java.util.UUID.randomUUID().toString();
@@ -196,7 +203,9 @@ class QbitReadContractIT
                + "Event.objects.filter(pk=old.pk).update(created=now()-timedelta(hours=25)); "
                + "Event.new(EventAction.LOGIN,sync_metrics_fixture='" + fixture + "').set_user(u).save(); "
                + "Event.new(EventAction.LOGIN_FAILED,sync_metrics_fixture='" + fixture + "').set_user(User.objects.get(username='read.probe2')).save()");
-         metrics = client.syncMetrics(probe, () -> { });
+         metrics = client.syncMetrics(probe, () ->
+         {
+         });
          assertThat(metrics.mfaDeviceCount()).isEqualTo(1);
          assertThat(metrics.failedLogins24h()).isEqualTo(2);
       }

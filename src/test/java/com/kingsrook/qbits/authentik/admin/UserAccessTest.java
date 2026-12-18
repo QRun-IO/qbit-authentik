@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,9 +22,9 @@
 package com.kingsrook.qbits.authentik.admin;
 
 import java.util.List;
-import com.kingsrook.qbits.authentik.permissions.GroupGraph;
-import com.kingsrook.qbits.authentik.permissions.EffectivePermissionResolver;
 import com.kingsrook.qbits.authentik.AuthentikRuntime;
+import com.kingsrook.qbits.authentik.permissions.EffectivePermissionResolver;
+import com.kingsrook.qbits.authentik.permissions.GroupGraph;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import org.json.JSONArray;
 import org.json.JSONObject;

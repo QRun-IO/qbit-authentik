@@ -1,7 +1,8 @@
 /*
- * Copyright 2026 Kingsrook, LLC
+ * Copyright (c) 2026 Kingsrook, LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+
 package com.kingsrook.qbits.authentik;
 
 import java.net.URI;
@@ -12,10 +13,10 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import com.kingsrook.qbits.authentik.sync.AuthentikSyncTables;
 import com.kingsrook.qbits.authentik.webhook.AuthentikWebhookRouteProvider;
+import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.scheduleing.quartz.QuartzSchedulerMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
-import com.kingsrook.qqq.backend.core.actions.customizers.QCodeLoader;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
 import com.kingsrook.qqq.middleware.javalin.QJavalinMetaData;
 import com.kingsrook.qqq.middleware.javalin.QJavalinRouteProviderInterface;

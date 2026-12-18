@@ -1,13 +1,14 @@
 /*
- * Copyright 2026 Kingsrook, LLC
+ * Copyright (c) 2026 Kingsrook, LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+
 package com.kingsrook.qbits.authentik.sync;
 
 import java.sql.Connection;
 import java.sql.SQLException;
-import java.time.Instant;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;

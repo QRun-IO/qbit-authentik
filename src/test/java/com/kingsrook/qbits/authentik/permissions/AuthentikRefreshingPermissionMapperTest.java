@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -9,6 +14,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 package com.kingsrook.qbits.authentik.permissions;
 
 import java.time.Instant;
@@ -205,7 +211,7 @@ class AuthentikRefreshingPermissionMapperTest
          new AuthentikMirrorAccess.Access(groups, permissions, Instant.now(), "current@example.test")));
    }
 
-      /*******************************************************************************
+   /*******************************************************************************
     ** The static and host floors are subject to a Deny (bootstrap is the only
     ** exemption); an invalid policy clears them while enforced; unreadable
     ** policies withhold them.

@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -686,6 +691,9 @@ public class AuthentikTokens
       String slug = username.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9-]+", "-");
       return ("qqq-pat-" + slug + "-" + DateTimeFormatter.ofPattern("yyyyMMdd").withZone(ZoneOffset.UTC).format(Instant.now()) + "-" + suffix);
    }
+
+
+
    /*******************************************************************************
     ** A protected owner observed after Review or a write is a guard incident.
     *******************************************************************************/

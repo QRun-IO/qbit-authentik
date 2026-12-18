@@ -1,7 +1,8 @@
 /*
- * Copyright 2026 Kingsrook, LLC
+ * Copyright (c) 2026 Kingsrook, LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+
 package com.kingsrook.qbits.authentik.sync;
 
 import com.kingsrook.qbits.authentik.AuthentikFeature;
@@ -42,7 +43,9 @@ public final class AuthentikEventDelivery
       else
       {
          // The request-time mapper reads the committed mirror on every request.
-         AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) -> { }).runBatch();
+         AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) ->
+         {
+         }).runBatch();
       }
    }
 }

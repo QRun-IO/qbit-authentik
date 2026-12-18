@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -58,6 +63,9 @@ class AccessEditorWidgetTest
       assertThat(data.getFields().get(0).get("source")).isEqualTo("authentik_group");
       assertThat(data.getFields().get(0).get("selected")).isEqualTo(List.of(Map.of("id", t.authentik.pk("kof-website-publishers"), "label", "kof-website-publishers")));
    }
+
+
+
    /*******************************************************************************
     ** Core picker search must produce a server-supported single-field filter.
     *******************************************************************************/

@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -139,16 +144,27 @@ class TableStandardDatesTest
          run(connection, "INSERT INTO authentik_invitation_assignment(reference, scope_fingerprint, status, payload_json, created_at, expires_at)"
             + " VALUES ('r1', 'f', 'WAITING', '{}', TIMESTAMP WITH TIME ZONE '2025-01-02 03:04:05+00', TIMESTAMP WITH TIME ZONE '2025-01-09 03:04:05+00')");
          run(connection, "INSERT INTO authentik_user_mirror(pk, username, refreshed_at) VALUES (1, 'one', CURRENT_TIMESTAMP)");
+         run(connection, "INSERT INTO authentik_webhook_inbox(event_pk, payload_json, status, received_at)"
+            + " VALUES ('e1', '{}', 'RECEIVED', TIMESTAMP WITH TIME ZONE '2025-01-02 03:04:05+00')");
 
          run(connection, upgrade);
+         assertThat(scalar(connection, "SELECT CAST(modify_date AS VARCHAR) FROM authentik_token_scope")).startsWith("2025-03-04 05:06:07");
+         List<String> backfilled = List.of("authentik_token_scope", "authentik_webhook_inbox", "authentik_invitation_assignment");
+         for(String table : backfilled)
+         {
+            run(connection, "UPDATE " + table + " SET modify_date = TIMESTAMP WITH TIME ZONE '2026-01-01 00:00:00+00'");
+         }
          run(connection, upgrade);
+         for(String table : backfilled)
+         {
+            assertThat(scalar(connection, "SELECT CAST(modify_date AS VARCHAR) FROM " + table)).as(table).startsWith("2026-01-01 00:00:00");
+         }
 
          for(String table : allStoredTables())
          {
             assertThat(columns(connection, table)).as(table + " after").contains("create_date", "modify_date");
          }
          assertThat(scalar(connection, "SELECT CAST(create_date AS VARCHAR) FROM authentik_token_scope")).startsWith("2025-01-02 03:04:05");
-         assertThat(scalar(connection, "SELECT CAST(modify_date AS VARCHAR) FROM authentik_token_scope")).startsWith("2025-03-04 05:06:07");
          assertThat(scalar(connection, "SELECT CAST(create_date AS VARCHAR) FROM authentik_invitation_assignment")).startsWith("2025-01-02 03:04:05");
          assertThat(scalar(connection, "SELECT CAST(create_date IS NOT NULL AND modify_date IS NOT NULL AS VARCHAR) FROM authentik_user_mirror")).isEqualTo("TRUE");
          run(connection, "INSERT INTO authentik_user_mirror(pk, username, refreshed_at) VALUES (2, 'two', CURRENT_TIMESTAMP)");

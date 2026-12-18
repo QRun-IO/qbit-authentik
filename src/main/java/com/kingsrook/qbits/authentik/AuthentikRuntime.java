@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -303,6 +308,9 @@ public class AuthentikRuntime
          mapperState = null;
       }
    }
+
+
+
    /*******************************************************************************
     ** Token claims are cached independently of the general list TTL.
     *******************************************************************************/

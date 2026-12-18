@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -80,15 +85,25 @@ class AuthentikSyncReadTest
          assertThat(request.getURI().getQuery()).contains("username=sam");
          return (FixtureActionUtil.response(200, page(1, 1, 1, user(1).put("username", "sam")).toString()));
       };
-      assertThat(client.syncUserByUsername("sam", () -> { }).getInt("pk")).isEqualTo(1);
+      assertThat(client.syncUserByUsername("sam", () ->
+      {
+      }).getInt("pk")).isEqualTo(1);
       FixtureActionUtil.handler = request -> FixtureActionUtil.response(200, page(1, 1, 1, user(1).put("username", "someone-else")).toString());
-      assertThatThrownBy(() -> client.syncUserByUsername("sam", () -> { })).isInstanceOf(QException.class);
+      assertThatThrownBy(() -> client.syncUserByUsername("sam", () ->
+      {
+      })).isInstanceOf(QException.class);
       FixtureActionUtil.handler = request -> FixtureActionUtil.response(200, page(1, 1, 2, user(1).put("username", "sam"), user(2).put("username", "sam")).toString());
-      assertThatThrownBy(() -> client.syncUserByUsername("sam", () -> { })).isInstanceOf(QException.class);
+      assertThatThrownBy(() -> client.syncUserByUsername("sam", () ->
+      {
+      })).isInstanceOf(QException.class);
       FixtureActionUtil.handler = request -> FixtureActionUtil.response(200, page(1, 1, 0).toString());
-      assertThat(client.syncUserByUsername("sam", () -> { })).isNull();
+      assertThat(client.syncUserByUsername("sam", () ->
+      {
+      })).isNull();
       AuthentikTestSupport.loginWith(instance);
-      assertThatThrownBy(() -> client.syncUserByUsername("sam", () -> { })).isInstanceOf(QPermissionDeniedException.class);
+      assertThatThrownBy(() -> client.syncUserByUsername("sam", () ->
+      {
+      })).isInstanceOf(QPermissionDeniedException.class);
    }
 
    /*******************************************************************************
@@ -311,7 +326,10 @@ class AuthentikSyncReadTest
       })).isInstanceOf(QException.class).hasMessage("ownership lost");
       assertThat(requests.get()).isEqualTo(1);
       requests.set(0);
-      assertThatThrownBy(() -> client.syncUsers(null, 10, () -> { throw new QException("cancelled before read"); }))
+      assertThatThrownBy(() -> client.syncUsers(null, 10, () ->
+      {
+         throw new QException("cancelled before read");
+      }))
          .isInstanceOf(QException.class);
       assertThat(requests.get()).isZero();
       checks.set(0);
@@ -368,7 +386,9 @@ class AuthentikSyncReadTest
       assertThat(metrics.failedLogins24h()).isEqualTo(7);
       assertThat(checks.get()).isEqualTo(4);
       failed.set(0);
-      assertThat(client.syncMetrics(user(1), () -> { }).failedLogins24h()).isZero();
+      assertThat(client.syncMetrics(user(1), () ->
+      {
+      }).failedLogins24h()).isZero();
    }
 
    /*******************************************************************************
@@ -383,7 +403,9 @@ class AuthentikSyncReadTest
          "[{\"pk\":\"1\",\"meta_model_name\":\"totp\"}]"))
       {
          FixtureActionUtil.handler = request -> FixtureActionUtil.response(200, body);
-         var metrics = client.syncMetrics(user(1), () -> { });
+         var metrics = client.syncMetrics(user(1), () ->
+         {
+         });
          assertThat(metrics.failedLogins24h()).isNull();
          if(!body.equals("[]"))
          {
@@ -391,7 +413,9 @@ class AuthentikSyncReadTest
          }
       }
       FixtureActionUtil.handler = request -> FixtureActionUtil.response(403, "{}");
-      assertThat(client.syncMetrics(user(1), () -> { })).isEqualTo(new AuthentikActionUtil.SyncMetrics(null, null));
+      assertThat(client.syncMetrics(user(1), () ->
+      {
+      })).isEqualTo(new AuthentikActionUtil.SyncMetrics(null, null));
       AtomicInteger checks = new AtomicInteger();
       assertThatThrownBy(() -> client.syncMetrics(user(1), () ->
       {
@@ -402,7 +426,9 @@ class AuthentikSyncReadTest
       })).isInstanceOf(QException.class).hasMessage("lost ownership");
       FixtureActionUtil.REQUESTS.clear();
       AuthentikTestSupport.loginWith(instance, IdentityPermission.USERS_READ, IdentityPermission.AUDIT_READ);
-      assertThatThrownBy(() -> client.syncMetrics(user(1), () -> { })).isInstanceOf(QPermissionDeniedException.class);
+      assertThatThrownBy(() -> client.syncMetrics(user(1), () ->
+      {
+      })).isInstanceOf(QPermissionDeniedException.class);
       assertThat(FixtureActionUtil.REQUESTS).isEmpty();
    }
 }

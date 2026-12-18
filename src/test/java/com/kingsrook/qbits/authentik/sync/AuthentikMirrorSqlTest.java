@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,30 +21,30 @@
 
 package com.kingsrook.qbits.authentik.sync;
 
+import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Instant;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
-import javax.sql.DataSource;
 import com.kingsrook.qbits.authentik.AuthentikQBitConfig;
 import com.kingsrook.qbits.authentik.AuthentikTestSupport;
 import com.kingsrook.qbits.authentik.admin.AuthentikInvitationEvidence;
 import com.kingsrook.qbits.authentik.client.FixtureActionUtil;
-import org.json.JSONObject;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.model.audits.AuditsMetaDataProvider;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
-import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.QBackendMetaData;
+import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
 import com.kingsrook.qqq.backend.module.rdbms.actions.RDBMSTransaction;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSTableBackendDetails;
 import org.h2.jdbcx.JdbcDataSource;
+import org.json.JSONObject;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -365,7 +370,9 @@ class AuthentikMirrorSqlTest
       var worker = worker();
       var lease = new AuthentikSyncLease(source::getConnection, config, java.time.Duration.ofMinutes(5));
       var blocker = lease.acquire();
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { }, null, null)).isFalse();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isFalse();
       assertThat(com.kingsrook.qbits.authentik.client.FixtureActionUtil.REQUESTS).isEmpty();
       lease.release(blocker);
       com.kingsrook.qbits.authentik.client.FixtureActionUtil.groupGraphHandler = request ->
@@ -381,10 +388,15 @@ class AuthentikMirrorSqlTest
          return (com.kingsrook.qbits.authentik.client.FixtureActionUtil.response(200,
             "{\"pagination\":{\"current\":1,\"total_pages\":1,\"count\":0},\"results\":[]}"));
       };
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { throw new AssertionError("must not publish"); }, null, null)).isFalse();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+         throw new AssertionError("must not publish");
+      }, null, null)).isFalse();
       assertThat(count("authentik_user_mirror")).isZero();
       AuthentikTestSupport.loginWith(QContext.getQInstance());
-      assertThatThrownBy(() -> worker.fullRefresh((snapshot, transaction) -> { }, null, null))
+      assertThatThrownBy(() -> worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null))
          .isInstanceOf(com.kingsrook.qqq.backend.core.exceptions.QPermissionDeniedException.class);
    }
 
@@ -400,9 +412,13 @@ class AuthentikMirrorSqlTest
       var stale = inbox.claim(1).getFirst();
       sql("UPDATE authentik_webhook_inbox SET lease_until=TIMESTAMP '2000-01-01 00:00:00'");
       var current = inbox.claim(1).getFirst();
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { }, inbox, stale)).isFalse();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, inbox, stale)).isFalse();
       assertThat(count("authentik_user_mirror")).isZero();
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { }, inbox, current)).isTrue();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, inbox, current)).isTrue();
       assertThat(count("authentik_user_mirror")).isEqualTo(1);
       assertThat(inbox.complete(current)).isTrue();
    }
@@ -426,13 +442,17 @@ class AuthentikMirrorSqlTest
          request.getURI().getPath().endsWith("/2/")
             ? com.kingsrook.qbits.authentik.client.FixtureActionUtil.response(missing.get() ? 404 : 403, "{}")
             : listHandler.apply(request);
-      assertThatThrownBy(() -> worker.fullRefresh((snapshot, transaction) -> { }, null, null))
+      assertThatThrownBy(() -> worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null))
          .isInstanceOf(com.kingsrook.qqq.backend.core.exceptions.QException.class);
       assertThat(count("authentik_user_mirror")).isEqualTo(2);
       assertThat(count("audit")).isEqualTo(2);
       assertThat(count("authentik_sync_state WHERE watermark IS NOT NULL")).isZero();
       missing.set(true);
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       assertThat(count("authentik_user_mirror")).isEqualTo(1);
    }
 
@@ -456,7 +476,9 @@ class AuthentikMirrorSqlTest
    void incrementalWorkerDiscoversMembersAndRecomputesUnchangedProfiles() throws Exception
    {
       var worker = worker();
-      assertThat(worker.incrementalRefresh((snapshot, transaction) -> { })).isTrue();
+      assertThat(worker.incrementalRefresh((snapshot, transaction) ->
+      {
+      })).isTrue();
       String fullCheckpoint = scalar("SELECT last_full_sync FROM authentik_sync_state");
       String groupPk = "c690c2ca-d9ad-4a53-8957-304cc095c136";
       String userUuid = "dbfd3bb1-f7c0-4fc7-8a76-b2d7a2128835";
@@ -483,13 +505,17 @@ class AuthentikMirrorSqlTest
          assertThat(request.getURI().getQuery()).contains("last_updated__gt=");
          return (com.kingsrook.qbits.authentik.client.FixtureActionUtil.response(200, page()));
       };
-      assertThat(worker.incrementalRefresh((snapshot, transaction) -> { })).isTrue();
+      assertThat(worker.incrementalRefresh((snapshot, transaction) ->
+      {
+      })).isTrue();
       assertThat(count("authentik_user_mirror")).isEqualTo(2);
       assertThat(detailRequests.get()).isEqualTo(1);
       assertThat(scalar("SELECT effective_permissions FROM authentik_user_mirror WHERE pk=1")).contains("authentik.users.read.hasAccess");
       assertThat(scalar("SELECT last_full_sync FROM authentik_sync_state")).isEqualTo(fullCheckpoint);
       group.put("users", new org.json.JSONArray(List.of(2))).put("attributes", new org.json.JSONObject());
-      assertThat(worker.incrementalRefresh((snapshot, transaction) -> { })).isTrue();
+      assertThat(worker.incrementalRefresh((snapshot, transaction) ->
+      {
+      })).isTrue();
       assertThat(count("authentik_user_mirror")).isEqualTo(2);
       assertThat(count("authentik_membership_mirror")).isEqualTo(1);
       assertThat(scalar("SELECT effective_permissions FROM authentik_user_mirror WHERE pk=1")).isEqualTo("[]");
@@ -515,7 +541,9 @@ class AuthentikMirrorSqlTest
    void changedScopeForcesAFullBaseline() throws Exception
    {
       var worker = worker();
-      assertThat(worker.incrementalRefresh((snapshot, transaction) -> { })).isTrue();
+      assertThat(worker.incrementalRefresh((snapshot, transaction) ->
+      {
+      })).isTrue();
       String oldFingerprint = scalar("SELECT scope_fingerprint FROM authentik_sync_state");
       config.withUserScopePathStartsWith("users/");
       var handler = com.kingsrook.qbits.authentik.client.FixtureActionUtil.handler;
@@ -524,7 +552,9 @@ class AuthentikMirrorSqlTest
          assertThat(request.getURI().getQuery()).contains("path_startswith=users/").doesNotContain("last_updated__gt");
          return (handler.apply(request));
       };
-      assertThat(worker.incrementalRefresh((snapshot, transaction) -> { })).isTrue();
+      assertThat(worker.incrementalRefresh((snapshot, transaction) ->
+      {
+      })).isTrue();
       assertThat(scalar("SELECT scope_fingerprint FROM authentik_sync_state")).isNotEqualTo(oldFingerprint);
       assertThat(scalar("SELECT last_full_sync FROM authentik_sync_state")).isEqualTo(scalar("SELECT watermark FROM authentik_sync_state"));
    }
@@ -542,7 +572,9 @@ class AuthentikMirrorSqlTest
          .put("groups", new org.json.JSONArray()).put("is_superuser", true);
       com.kingsrook.qbits.authentik.client.FixtureActionUtil.handler = request ->
          com.kingsrook.qbits.authentik.client.FixtureActionUtil.response(200, page(user));
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       assertThat(count("authentik_user_mirror WHERE is_superuser=TRUE")).isEqualTo(1);
       user.put("is_superuser", false);
       var reads = new java.util.concurrent.atomic.AtomicInteger();
@@ -556,10 +588,14 @@ class AuthentikMirrorSqlTest
          return (com.kingsrook.qbits.authentik.client.FixtureActionUtil.response(200,
             request.getURI().getQuery().contains("uuid=") ? page(user) : page()));
       };
-      assertThat(worker.incrementalRefresh((snapshot, transaction) -> { })).isTrue();
+      assertThat(worker.incrementalRefresh((snapshot, transaction) ->
+      {
+      })).isTrue();
       assertThat(count("authentik_user_mirror WHERE is_superuser=TRUE OR source_is_superuser=TRUE OR is_protected=TRUE")).isZero();
       assertThat(reads.get()).isEqualTo(1);
-      assertThat(worker.incrementalRefresh((snapshot, transaction) -> { })).isTrue();
+      assertThat(worker.incrementalRefresh((snapshot, transaction) ->
+      {
+      })).isTrue();
       assertThat(reads.get()).isEqualTo(1);
    }
 
@@ -587,7 +623,10 @@ class AuthentikMirrorSqlTest
          }
          return (handler.apply(request));
       };
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { throw new AssertionError("must not publish"); }, inbox, original)).isFalse();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+         throw new AssertionError("must not publish");
+      }, inbox, original)).isFalse();
       assertThat(count("authentik_user_mirror")).isZero();
       assertThat(count("audit")).isZero();
       assertThat(count("authentik_sync_state WHERE watermark IS NOT NULL")).isZero();
@@ -596,7 +635,9 @@ class AuthentikMirrorSqlTest
       var replacement = inbox.claim(1).getFirst();
       com.kingsrook.qbits.authentik.client.FixtureActionUtil.handler = handler;
       sql("UPDATE authentik_webhook_inbox SET lease_until=CURRENT_TIMESTAMP + INTERVAL '1' MINUTE");
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { }, inbox, replacement)).isTrue();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, inbox, replacement)).isTrue();
       assertThat(count("authentik_webhook_inbox WHERE lease_until>CURRENT_TIMESTAMP + INTERVAL '4' MINUTE")).isEqualTo(1);
       assertThat(inbox.complete(replacement)).isTrue();
    }
@@ -612,12 +653,16 @@ class AuthentikMirrorSqlTest
       com.kingsrook.qbits.authentik.client.FixtureActionUtil.syncMetricsHandler = request ->
          com.kingsrook.qbits.authentik.client.FixtureActionUtil.response(200, request.getURI().getPath().endsWith("/authenticators/admin/all/")
             ? "[]" : "{\"count_step\":{\"hours24\":4}}");
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       assertThat(scalar("SELECT mfa_device_count FROM authentik_user_mirror")).isEqualTo("0");
       assertThat(scalar("SELECT failed_logins24h FROM authentik_user_mirror")).isEqualTo("4");
       com.kingsrook.qbits.authentik.client.FixtureActionUtil.syncMetricsHandler = request ->
          com.kingsrook.qbits.authentik.client.FixtureActionUtil.response(403, "{}");
-      assertThat(worker.incrementalRefresh((snapshot, transaction) -> { })).isTrue();
+      assertThat(worker.incrementalRefresh((snapshot, transaction) ->
+      {
+      })).isTrue();
       assertThat(scalar("SELECT mfa_device_count FROM authentik_user_mirror")).isNull();
       assertThat(scalar("SELECT failed_logins24h FROM authentik_user_mirror")).isNull();
    }
@@ -641,7 +686,9 @@ class AuthentikMirrorSqlTest
    @Test
    void targetedGroupEventsRecomputeWithoutAdvancingDirectoryWatermark() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       AuthentikTestSupport.useActionUtil(QContext.getQInstance(), config, com.kingsrook.qbits.authentik.client.FixtureActionUtil.class);
       String watermark = scalar("SELECT watermark FROM authentik_sync_state");
       String refreshedAt = scalar("SELECT refreshed_at FROM authentik_user_mirror");
@@ -662,7 +709,9 @@ class AuthentikMirrorSqlTest
          return (com.kingsrook.qbits.authentik.client.FixtureActionUtil.response(403, "{}"));
       };
       var inbox = new AuthentikWebhookInbox(config, Duration.ofMinutes(15));
-      var processor = AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) -> { });
+      var processor = AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) ->
+      {
+      });
       for(int iteration = 0; iteration < 3; iteration++)
       {
          if(iteration > 0)
@@ -693,7 +742,9 @@ class AuthentikMirrorSqlTest
    @Test
    void targetedUserEventsRereadLiveStateBeforeDeletion() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       AuthentikTestSupport.useActionUtil(QContext.getQInstance(), config, com.kingsrook.qbits.authentik.client.FixtureActionUtil.class);
       String watermark = scalar("SELECT watermark FROM authentik_sync_state");
       var user = new org.json.JSONObject().put("pk", 1).put("uuid", "81000000-0000-0000-0000-000000000001").put("username", "sam").put("type", "internal")
@@ -714,7 +765,9 @@ class AuthentikMirrorSqlTest
          return (com.kingsrook.qbits.authentik.client.FixtureActionUtil.response(403, "{}"));
       };
       var inbox = new AuthentikWebhookInbox(config, Duration.ofMinutes(15));
-      var processor = AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) -> { });
+      var processor = AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) ->
+      {
+      });
       inbox.accept(new AuthentikWebhookEnvelope(UUID.randomUUID().toString(), "model_deleted", Instant.parse("2000-01-01T00:00:00Z"),
          null, "authentik_core", "user", "1", null));
       assertThat(processor.runBatch().succeeded()).isEqualTo(1);
@@ -741,7 +794,9 @@ class AuthentikMirrorSqlTest
    @Test
    void busyDirectoryDefersEventsWithoutConsumingAttempts() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       AuthentikTestSupport.useActionUtil(QContext.getQInstance(), config, com.kingsrook.qbits.authentik.client.FixtureActionUtil.class);
       var inbox = new AuthentikWebhookInbox(config, Duration.ofMinutes(15));
       inbox.accept(new AuthentikWebhookEnvelope(UUID.randomUUID().toString(), "model_updated", Instant.now(),
@@ -749,7 +804,9 @@ class AuthentikMirrorSqlTest
       var otherNode = new AuthentikSyncLease(source::getConnection, config, Duration.ofMinutes(15));
       var owner = otherNode.acquire();
       assertThat(owner).isNotNull();
-      var runner = AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) -> { });
+      var runner = AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) ->
+      {
+      });
       long beforeAudit = count("audit");
       try
       {
@@ -1070,7 +1127,9 @@ class AuthentikMirrorSqlTest
     ***************************************************************************/
    private void configureDeliveryFixture() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       AuthentikTestSupport.useActionUtil(QContext.getQInstance(), config, com.kingsrook.qbits.authentik.client.FixtureActionUtil.class);
       config.withWebhookSecret("delivery-contract-secret").withFeatures(java.util.EnumSet.of(
          com.kingsrook.qbits.authentik.AuthentikFeature.READ, com.kingsrook.qbits.authentik.AuthentikFeature.MIRROR,
@@ -1162,7 +1221,9 @@ class AuthentikMirrorSqlTest
    @Test
    void signedBearerSessionsObserveCommittedRevocationAcrossModules() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       String identity = "ec5b2c2c-68df-4cd5-972f-1e099728fe0b";
       sql("UPDATE authentik_user_mirror SET uuid = '" + identity + "', effective_permissions = '[\"documents.read\"]', group_names = '[\"Readers\"]'");
       insertGroup("g-readers", "Readers", "{}");
@@ -1209,7 +1270,9 @@ class AuthentikMirrorSqlTest
    void apiOutageUsesFreshMirrorWithoutRevivingRevokedOrExpiredAccess() throws Exception
    {
       var worker = worker();
-      assertThat(worker.fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker.fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       String identity = "81000000-0000-0000-0000-000000000001";
       sql("UPDATE authentik_user_mirror SET effective_permissions = '[\"documents.read\"]'");
       QInstance instance = QContext.getQInstance();
@@ -1228,7 +1291,9 @@ class AuthentikMirrorSqlTest
          };
          com.kingsrook.qbits.authentik.client.FixtureActionUtil.groupGraphHandler = com.kingsrook.qbits.authentik.client.FixtureActionUtil.handler;
          com.kingsrook.qbits.authentik.client.FixtureActionUtil.syncMetricsHandler = com.kingsrook.qbits.authentik.client.FixtureActionUtil.handler;
-         assertThatThrownBy(() -> worker.incrementalRefresh((snapshot, transaction) -> { }))
+         assertThatThrownBy(() -> worker.incrementalRefresh((snapshot, transaction) ->
+         {
+         }))
             .isInstanceOf(Exception.class);
          assertThat(scalar("SELECT watermark FROM authentik_sync_state")).isEqualTo(watermark);
          int apiRequests = com.kingsrook.qbits.authentik.client.FixtureActionUtil.REQUESTS.size();
@@ -1260,7 +1325,9 @@ class AuthentikMirrorSqlTest
    @Test
    void authorizationCodeCookieResumeRequiresOriginalBinding() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       String identity = "ec5b2c2c-68df-4cd5-972f-1e099728fe0b";
       sql("UPDATE authentik_user_mirror SET uuid = '" + identity + "', effective_permissions = '[\"documents.read\"]'");
       QInstance instance = QContext.getQInstance();
@@ -1328,7 +1395,9 @@ class AuthentikMirrorSqlTest
    @Test
    void purgedLogoutCannotReviveAnOldSignedBearer() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       String identity = "81000000-0000-0000-0000-000000000001";
       var instance = QContext.getQInstance();
       try(var issuer = new SignedOAuthTestIssuer())
@@ -1367,7 +1436,9 @@ class AuthentikMirrorSqlTest
    @Test
    void foreignTrustedIssuerCannotBindMirrorIdentity() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       var instance = QContext.getQInstance();
       try(var directoryIssuer = new SignedOAuthTestIssuer(); var foreignIssuer = new SignedOAuthTestIssuer())
       {
@@ -1417,7 +1488,9 @@ class AuthentikMirrorSqlTest
       var reader = new AuthentikMirrorAccess(config, Duration.ofMinutes(15));
       var secondNode = new AuthentikMirrorAccess(config, source::getConnection, Duration.ofMinutes(15));
       assertThat(reader.read(1, "81000000-0000-0000-0000-000000000001").status()).isEqualTo(AuthentikMirrorAccess.Status.UNAVAILABLE);
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       sql("UPDATE authentik_user_mirror SET effective_permissions = '[\"documents.read\"]', group_names = '[\"Readers\"]'");
       var initial = reader.read(1, "81000000-0000-0000-0000-000000000001");
       assertThat(initial.status()).as("watermark=%s refreshedAt=%s", scalar("SELECT watermark FROM authentik_sync_state"),
@@ -1447,7 +1520,9 @@ class AuthentikMirrorSqlTest
    @Test
    void sessionMirrorAccessRequiresFreshCompleteMatchingIdentity() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       var reader = new AuthentikMirrorAccess(config, Duration.ofMinutes(15));
       assertThat(reader.read(1, "other-uuid").status()).isEqualTo(AuthentikMirrorAccess.Status.DENIED);
       assertThat(reader.read(null, "81000000-0000-0000-0000-000000000001").status()).isEqualTo(AuthentikMirrorAccess.Status.DENIED);
@@ -1465,7 +1540,9 @@ class AuthentikMirrorSqlTest
       sql("UPDATE authentik_sync_state SET watermark = last_full_sync");
       sql("UPDATE authentik_sync_state SET scope_fingerprint = 'obsolete-scope'");
       assertThat(reader.read(1, "81000000-0000-0000-0000-000000000001").status()).isEqualTo(AuthentikMirrorAccess.Status.UNAVAILABLE);
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       sql("UPDATE authentik_user_mirror SET refreshed_at = CURRENT_TIMESTAMP - INTERVAL '1' HOUR");
       assertThat(reader.read(1, "81000000-0000-0000-0000-000000000001").status()).isEqualTo(AuthentikMirrorAccess.Status.UNAVAILABLE);
       sql("DELETE FROM authentik_user_mirror");
@@ -1482,7 +1559,9 @@ class AuthentikMirrorSqlTest
    @Test
    void scheduledReconciliationLeavesTimeBeforePermissionExpiry() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       config.withFeatures(java.util.EnumSet.of(com.kingsrook.qbits.authentik.AuthentikFeature.READ,
          com.kingsrook.qbits.authentik.AuthentikFeature.MIRROR));
       QContext.getQInstance().addScheduler(new com.kingsrook.qqq.backend.core.model.metadata.scheduleing.quartz.QuartzSchedulerMetaData().withName("freshness-contract"));
@@ -1700,7 +1779,9 @@ class AuthentikMirrorSqlTest
       };
       var store = new AuthentikInvitationAssignments(config, source::getConnection);
       var inbox = new AuthentikWebhookInbox(config, Duration.ofMinutes(15));
-      var processor = AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) -> { });
+      var processor = AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) ->
+      {
+      });
       for(boolean enrollmentFirst : List.of(true, false))
       {
          String reference = store.create(2, UUID.randomUUID().toString(), "enroll", "Worker fixture", List.of(UUID.randomUUID().toString()));
@@ -1979,7 +2060,9 @@ class AuthentikMirrorSqlTest
    @Test
    void sessionMirrorAccessRejectsMalformedGrantsAndUntrustedCallers() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       var reader = new AuthentikMirrorAccess(config, Duration.ofMinutes(15));
       for(String json : List.of("{}", "[3]", "[null]", "[\"\"]", "broken"))
       {
@@ -2140,7 +2223,9 @@ class AuthentikMirrorSqlTest
    @Test
    void defaultMirrorPathAppliesDenyVoidAndRefusesUnusableSnapshots() throws Exception
    {
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       String identity = "ec5b2c2c-68df-4cd5-972f-1e099728fe0b";
       sql("UPDATE authentik_user_mirror SET uuid = '" + identity + "', effective_permissions = '[\"documents.read\",\"other.keep\"]', group_names = '[\"Readers\"]'");
       config.withStaticGroupPermissions(java.util.Map.of("Readers", List.of("static.keep", "static.denied")))
@@ -2204,7 +2289,9 @@ class AuthentikMirrorSqlTest
    void defaultMirrorPathHonoursACustomPolicyAttribute() throws Exception
    {
       config.withPolicyAttribute("myapp/policy");
-      assertThat(worker().fullRefresh((snapshot, transaction) -> { }, null, null)).isTrue();
+      assertThat(worker().fullRefresh((snapshot, transaction) ->
+      {
+      }, null, null)).isTrue();
       String identity = "ec5b2c2c-68df-4cd5-972f-1e099728fe0b";
       sql("UPDATE authentik_user_mirror SET uuid = '" + identity + "', effective_permissions = '[\"documents.read\",\"other.keep\"]', group_names = '[\"Readers\"]'");
       QInstance instance = QContext.getQInstance();

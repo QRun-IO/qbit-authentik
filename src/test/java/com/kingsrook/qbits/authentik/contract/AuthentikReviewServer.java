@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -132,16 +137,16 @@ public class AuthentikReviewServer extends AbstractQQQApplication
    private static void seed()
    {
       stack.grantTemporaryPermissions(List.of("authentik_core.add_user", "authentik_core.change_user", "authentik_core.reset_user_password", "authentik_core.delete_user", "authentik_core.delete_group",
-      "authentik_core.add_group", "authentik_core.change_group", "authentik_core.add_user_to_group", "authentik_core.remove_user_from_group",
-      "authentik_core.view_token", "authentik_core.delete_token", "authentik_core.delete_authenticatedsession",
-      "authentik_stages_invitation.view_invitation", "authentik_stages_invitation.add_invitation", "authentik_stages_invitation.delete_invitation",
-      "authentik_flows.view_flow",
-      "authentik_stages_authenticator_totp.view_totpdevice", "authentik_stages_authenticator_totp.delete_totpdevice",
-      "authentik_stages_authenticator_static.view_staticdevice", "authentik_stages_authenticator_static.delete_staticdevice",
-      "authentik_stages_authenticator_webauthn.view_webauthndevice", "authentik_stages_authenticator_webauthn.delete_webauthndevice",
-      "authentik_stages_authenticator_email.view_emaildevice", "authentik_stages_authenticator_email.delete_emaildevice",
-      "authentik_stages_authenticator_sms.view_smsdevice", "authentik_stages_authenticator_sms.delete_smsdevice",
-      "authentik_stages_authenticator_duo.view_duodevice", "authentik_stages_authenticator_duo.delete_duodevice"));
+         "authentik_core.add_group", "authentik_core.change_group", "authentik_core.add_user_to_group", "authentik_core.remove_user_from_group",
+         "authentik_core.view_token", "authentik_core.delete_token", "authentik_core.delete_authenticatedsession",
+         "authentik_stages_invitation.view_invitation", "authentik_stages_invitation.add_invitation", "authentik_stages_invitation.delete_invitation",
+         "authentik_flows.view_flow",
+         "authentik_stages_authenticator_totp.view_totpdevice", "authentik_stages_authenticator_totp.delete_totpdevice",
+         "authentik_stages_authenticator_static.view_staticdevice", "authentik_stages_authenticator_static.delete_staticdevice",
+         "authentik_stages_authenticator_webauthn.view_webauthndevice", "authentik_stages_authenticator_webauthn.delete_webauthndevice",
+         "authentik_stages_authenticator_email.view_emaildevice", "authentik_stages_authenticator_email.delete_emaildevice",
+         "authentik_stages_authenticator_sms.view_smsdevice", "authentik_stages_authenticator_sms.delete_smsdevice",
+         "authentik_stages_authenticator_duo.view_duodevice", "authentik_stages_authenticator_duo.delete_duodevice"));
       TestApi admin = stack.admin();
       seedEnrollment(admin);
       requireCreated(admin.post("/core/groups/", new JSONObject().put("name", "Review Administrators")
@@ -204,9 +209,9 @@ public class AuthentikReviewServer extends AbstractQQQApplication
          .withJavalinConfigCustomizer(config -> config.jetty.host = "127.0.0.1").start();
       application.startSynchronization();
       seedNotifications(stack.admin(), port);
-      System.out.println("REVIEW UI http://localhost:" + port + "/app/authentikAdmin");
-      System.out.println("REVIEW AUTHENTIK " + stack.baseUrl());
-      System.out.println("REVIEW MAIL " + stack.mailpitRoot());
+      System.getLogger(AuthentikReviewServer.class.getName()).log(System.Logger.Level.INFO, "REVIEW UI http://localhost:" + port + "/app/authentikAdmin");
+      System.getLogger(AuthentikReviewServer.class.getName()).log(System.Logger.Level.INFO, "REVIEW AUTHENTIK " + stack.baseUrl());
+      System.getLogger(AuthentikReviewServer.class.getName()).log(System.Logger.Level.INFO, "REVIEW MAIL " + stack.mailpitRoot());
    }
 
    /***************************************************************************
@@ -251,7 +256,9 @@ public class AuthentikReviewServer extends AbstractQQQApplication
          com.kingsrook.qqq.backend.core.context.QContext.init(reviewInstance, new com.kingsrook.qqq.backend.core.model.session.QSystemUserSession(reviewInstance));
          boolean refreshed = new com.kingsrook.qbits.authentik.sync.AuthentikMirrorWorker(reviewConfig,
             com.kingsrook.qbits.authentik.client.AuthentikActionUtil.forBackend(reviewConfig.getApiBackendName()))
-            .fullRefresh((snapshot, transaction) -> { }, null, null);
+            .fullRefresh((snapshot, transaction) ->
+            {
+            }, null, null);
          if(!refreshed)
          {
             throw (new IllegalStateException("Initial review synchronization did not complete."));

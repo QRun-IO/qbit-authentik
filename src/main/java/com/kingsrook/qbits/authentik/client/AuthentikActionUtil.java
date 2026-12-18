@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -1067,7 +1072,9 @@ public class AuthentikActionUtil extends BaseAPIActionUtil
     *******************************************************************************/
    public List<JSONObject> syncUsers(Instant watermark, int maxObjects) throws QException
    {
-      return (syncUsers(watermark, maxObjects, () -> { }));
+      return (syncUsers(watermark, maxObjects, () ->
+      {
+      }));
    }
 
 
@@ -1243,7 +1250,9 @@ public class AuthentikActionUtil extends BaseAPIActionUtil
     *******************************************************************************/
    public List<JSONObject> syncGroups(int maxObjects) throws QException
    {
-      return (syncGroups(maxObjects, () -> { }));
+      return (syncGroups(maxObjects, () ->
+      {
+      }));
    }
 
    /*******************************************************************************
@@ -1300,7 +1309,9 @@ public class AuthentikActionUtil extends BaseAPIActionUtil
     *******************************************************************************/
    public void confirmSyncDeletions(List<String> userPks, List<String> groupPks) throws QException
    {
-      confirmSyncDeletions(userPks, groupPks, () -> { });
+      confirmSyncDeletions(userPks, groupPks, () ->
+      {
+      });
    }
 
 
@@ -1351,7 +1362,9 @@ public class AuthentikActionUtil extends BaseAPIActionUtil
     *******************************************************************************/
    public JSONObject syncUser(String pk) throws QException
    {
-      return (syncUser(pk, () -> { }));
+      return (syncUser(pk, () ->
+      {
+      }));
    }
 
    /***************************************************************************
@@ -1386,14 +1399,18 @@ public class AuthentikActionUtil extends BaseAPIActionUtil
       JSONObject flow = parse(url, getBody(url, false, false));
       String flowPk = configurationUuid(flow.getString("pk"));
       JSONArray bindings = new JSONArray();
-      for(JSONObject binding : completeSyncPages("/flows/bindings/?target=" + flowPk, 100, () -> { }))
+      for(JSONObject binding : completeSyncPages("/flows/bindings/?target=" + flowPk, 100, () ->
+      {
+      }))
       {
          JSONObject copy = new JSONObject(binding.toString());
          if("authentik_stages_user_write.userwritestage".equals(binding.getJSONObject("stage_obj").optString("meta_model_name")))
          {
             String target = configurationUuid(binding.getString("policybindingmodel_ptr_id"));
             JSONArray policies = new JSONArray();
-            for(JSONObject policy : completeSyncPages("/policies/bindings/?target=" + target, 100, () -> { }))
+            for(JSONObject policy : completeSyncPages("/policies/bindings/?target=" + target, 100, () ->
+            {
+            }))
             {
                JSONObject saved = new JSONObject(policy.toString());
                if(!policy.isNull("policy"))
@@ -1424,7 +1441,9 @@ public class AuthentikActionUtil extends BaseAPIActionUtil
       {
          return (configured);
       }
-      var flows = completeSyncPages("/flows/instances/?flow_uuid=" + configured, 1, () -> { });
+      var flows = completeSyncPages("/flows/instances/?flow_uuid=" + configured, 1, () ->
+      {
+      });
       if(flows.size() != 1 || !configured.equalsIgnoreCase(flows.getFirst().optString("pk"))
          || !flows.getFirst().optString("slug").matches("[A-Za-z0-9_-]{1,100}"))
       {

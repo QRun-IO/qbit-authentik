@@ -61,14 +61,11 @@ CI=true ./mvnw verify   # + contract ITs: Authentik 2026.8.3 server+worker, Post
 
 ## Dependencies
 
-Java 21. Parent `qbit-build-parent:2.1.0`. The default-active `qqq-snapshot` profile imports `qqq-bom-pom:4.1.0-RC.21` (ADR-0007, as in qbit-sql-workbench). The project uses `qqq-backend-core` and `qqq-backend-module-api`. Test dependencies: JUnit 5, AssertJ, Mockito, Testcontainers 1.21.4, and Jackson YAML (from qqq) for the schema tests.
+Java 21. The local candidate inherits QQQ `4.3.0-RC.1` from `com.kingsrook:qbit-build-parent:3.0.0-RC.1`. Install the matching guardrails JAR with the parent. The parent supplies the BOM and Checkstyle rules.
 
 ## Release
 
-Gitea is primary. `.gitea/workflows/qrun-release.yaml` delegates to the shared
-`qrun-release-v1` lifecycle; `.qqq-ci.yml` identifies `develop` as the default
-feature branch and enables snapshot, RC and release publication. Do not infer
-feature completeness from `main`, which still contains the older baseline.
+Gitea is primary. The pinned Maven caller in `.gitea/workflows/build.yaml` uses the large runner for the full Authentik stack and sets `publish: false` for the local candidate. The default development branch is `develop`.
 
 ## Local review
 

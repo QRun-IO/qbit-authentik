@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -62,7 +67,7 @@ public final class OneTimeKey
     *******************************************************************************/
    public String masked()
    {
-      return ("\u2022\u2022\u2022\u2022" + value.substring(Math.max(0, value.length() - 4)));
+      return ("••••" + value.substring(Math.max(0, value.length() - 4)));
    }
 
 
@@ -83,6 +88,6 @@ public final class OneTimeKey
    @Override
    public String toString()
    {
-      return ("OneTimeKey{label=" + label + ", value=[one-time]}" );
+      return ("OneTimeKey{label=" + label + ", value=[one-time]}");
    }
 }

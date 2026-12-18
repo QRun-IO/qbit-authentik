@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -68,7 +73,11 @@ class TokenOperationsTest
    {
       t = AdminTestSupport.create();
       util = AuthentikActionUtil.forBackend(t.config.getApiBackendName());
-      util.getRuntime().withTokenAlerts(notice -> { notices.add(notice); return (true); });
+      util.getRuntime().withTokenAlerts(notice ->
+      {
+         notices.add(notice);
+         return (true);
+      });
    }
 
 
@@ -245,12 +254,17 @@ class TokenOperationsTest
    @Test
    void adminWidgetUsesStandardTableAndSafeFilters() throws QException
    {
-      token("new", 3, 5); created("new", 10);
-      token("middle", 3, 5); created("middle", 45);
-      token("unused", 3, 5); created("unused", 100);
-      token("ancient", 3, 5); created("ancient", 400);
+      token("new", 3, 5);
+      created("new", 10);
+      token("middle", 3, 5);
+      created("middle", 45);
+      token("unused", 3, 5);
+      created("unused", 100);
+      token("ancient", 3, 5);
+      created("ancient", 400);
       token("unknown", 7, 5);
-      token("api", 3, 5).put("intent", "api"); created("api", 100);
+      token("api", 3, 5).put("intent", "api");
+      created("api", 100);
       t.authentik.loginEvents.add(event("middle", now));
       TableData data = AuthentikTokenWidget.data(util, now);
       assertThat(data.getRows()).contains(Map.of("category", "Age: unknown", "count", 1, "tokens", data.getRows().stream()
@@ -283,6 +297,9 @@ class TokenOperationsTest
       assertThat(notices.getFirst().severity()).isEqualTo("high");
       assertThat(notices.toString()).doesNotContain(t.authentik.tokenKeys.get("service"));
    }
+
+
+
    /*******************************************************************************
     ** External extension opens a new reminder window without rewriting scope.
     *******************************************************************************/

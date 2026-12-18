@@ -1,7 +1,8 @@
 /*
- * Copyright 2026 Kingsrook, LLC
+ * Copyright (c) 2026 Kingsrook, LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+
 package com.kingsrook.qbits.authentik.admin;
 
 import java.nio.file.Files;
@@ -12,12 +13,12 @@ import java.util.UUID;
 import com.kingsrook.qbits.authentik.AuthentikFeature;
 import com.kingsrook.qbits.authentik.client.FixtureActionUtil;
 import com.kingsrook.qbits.authentik.processes.AuthentikProcesses;
+import com.kingsrook.qbits.authentik.sync.AuthentikInvitationAssignments;
+import com.kingsrook.qbits.authentik.sync.AuthentikWebhookEnvelope;
+import com.kingsrook.qbits.authentik.sync.AuthentikWebhookInbox;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
-import com.kingsrook.qbits.authentik.sync.AuthentikInvitationAssignments;
-import com.kingsrook.qbits.authentik.sync.AuthentikWebhookInbox;
-import com.kingsrook.qbits.authentik.sync.AuthentikWebhookEnvelope;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
 import org.h2.jdbcx.JdbcDataSource;
 import org.json.JSONObject;

@@ -1,7 +1,8 @@
 /*
- * Copyright 2026 Kingsrook, LLC
+ * Copyright (c) 2026 Kingsrook, LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+
 package com.kingsrook.qbits.authentik.contract;
 
 import java.net.CookieManager;
@@ -12,20 +13,20 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.UUID;
-import java.util.List;
 import java.util.EnumSet;
-import com.kingsrook.qbits.authentik.RequiresDockerCondition;
+import java.util.List;
+import java.util.UUID;
 import com.kingsrook.qbits.authentik.AuthentikFeature;
 import com.kingsrook.qbits.authentik.AuthentikQBitConfig;
-import com.kingsrook.qbits.authentik.admin.AuthentikAdmin;
+import com.kingsrook.qbits.authentik.RequiresDockerCondition;
 import com.kingsrook.qbits.authentik.admin.AdminAction;
 import com.kingsrook.qbits.authentik.admin.AdminRequest;
+import com.kingsrook.qbits.authentik.admin.AuthentikAdmin;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
-import com.kingsrook.qqq.backend.core.model.session.QUser;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
+import com.kingsrook.qqq.backend.core.model.session.QUser;
 import org.json.JSONObject;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -330,7 +331,9 @@ class InvitationEnrollmentContractIT
       {
          QContext.init(instance, new QSystemUserSession(instance));
          var inbox = new com.kingsrook.qbits.authentik.sync.AuthentikWebhookInbox(config, Duration.ofMinutes(15));
-         var processor = com.kingsrook.qbits.authentik.sync.AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) -> { });
+         var processor = com.kingsrook.qbits.authentik.sync.AuthentikApplyChangeEvents.forHost(config, (snapshot, transaction) ->
+         {
+         });
          for(var event : List.of(enrollment, consumption))
          {
             inbox.accept(new com.kingsrook.qbits.authentik.sync.AuthentikWebhookEnvelope(event.getString("pk"), event.getString("action"),

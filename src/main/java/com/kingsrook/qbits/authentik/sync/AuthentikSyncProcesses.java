@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -132,7 +137,9 @@ public class AuthentikSyncProcesses implements BackendStep
          // The refreshing OAuth adapter reads committed mirror permissions on
          // every request. Publication itself is its durable reevaluation signal;
          // there are no node-local session caches or separate markers to update.
-         AuthentikMirrorWorker.Publication publication = (snapshot, transaction) -> { };
+         AuthentikMirrorWorker.Publication publication = (snapshot, transaction) ->
+         {
+         };
          switch(operation == null ? "" : operation)
          {
             case INBOX ->

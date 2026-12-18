@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -16,6 +21,7 @@
 
 package com.kingsrook.qbits.authentik.sync;
 
+import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
@@ -27,7 +33,6 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.sql.DataSource;
 import com.kingsrook.qbits.authentik.AuthentikTestSupport;
 import org.h2.jdbcx.JdbcDataSource;
 import org.junit.jupiter.api.AfterEach;
@@ -184,7 +189,10 @@ class AuthentikWebhookInboxTest
       assertThat(inbox.complete(old)).isFalse();
       assertThat(inbox.fail(old)).isFalse();
       assertThat(inbox.renew(old)).isFalse();
-      assertThat(inbox.withClaim(old, connection -> { throw new AssertionError("Stale worker reached mirror writes"); })).isFalse();
+      assertThat(inbox.withClaim(old, connection ->
+      {
+         throw new AssertionError("Stale worker reached mirror writes");
+      })).isFalse();
       assertThat(inbox.renew(current)).isTrue();
       assertThat(inbox.complete(current)).isTrue();
       assertThat(scalar("status")).isEqualTo("SUCCEEDED");
@@ -289,6 +297,9 @@ class AuthentikWebhookInboxTest
       // This unique-key insert can succeed only if the first write rolled back.
       assertThat(inbox.withClaim(claim, insert)).isTrue();
       assertThat(inbox.complete(claim)).isTrue();
-      assertThat(inbox.withClaim(claim, connection -> { throw new AssertionError("Completed work ran again"); })).isFalse();
+      assertThat(inbox.withClaim(claim, connection ->
+      {
+         throw new AssertionError("Completed work ran again");
+      })).isFalse();
    }
 }

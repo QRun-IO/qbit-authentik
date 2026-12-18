@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -332,29 +337,30 @@ public final class AuthentikTestStack
             try
             {
                JSONObject instance = blueprint(name);
-               System.err.println("blueprint " + name + ": " + (instance == null ? "missing" : instance.optString("status")));
+               System.getLogger(AuthentikTestStack.class.getName()).log(System.Logger.Level.WARNING, "blueprint " + name + ": " + (instance == null ? "missing" : instance.optString("status")));
             }
             catch(RuntimeException unavailable)
             {
-               System.err.println("blueprint " + name + ": diagnostic unavailable");
+               System.getLogger(AuthentikTestStack.class.getName()).log(System.Logger.Level.WARNING, "blueprint " + name + ": diagnostic unavailable");
             }
          }
          try
          {
-            worker.getLogs().lines().filter(line -> (line.contains("blueprint") && (line.contains("error") || line.contains("warning") || line.contains("fail")))
+            long workerIssues = worker.getLogs().lines().filter(line -> (line.contains("blueprint") && (line.contains("error") || line.contains("warning") || line.contains("fail")))
                || line.contains("\"level\": \"error\"") || line.contains("Traceback"))
                .filter(line -> !line.contains("clear_failed_blueprints"))
-               .limit(60).forEach(line -> System.err.println("worker: " + line));
+               .count();
             ////////////////////////////////////////////////////////////////
             // blueprints re-applied through the API run in the server    //
             ////////////////////////////////////////////////////////////////
-            server.getLogs().lines().filter(line -> line.contains("\"level\": \"error\"") || line.contains("\"level\": \"warning\"") || line.contains("Traceback"))
+            long serverIssues = server.getLogs().lines().filter(line -> line.contains("\"level\": \"error\"") || line.contains("\"level\": \"warning\"") || line.contains("Traceback"))
                .filter(line -> !line.contains("Base URL is not configured"))
-               .limit(60).forEach(line -> System.err.println("server: " + line));
+               .count();
+            System.getLogger(AuthentikTestStack.class.getName()).log(System.Logger.Level.WARNING, "Blueprint diagnostics, worker lines=" + workerIssues + ", server lines=" + serverIssues);
          }
          catch(RuntimeException unavailable)
          {
-            System.err.println("blueprint worker logs unavailable");
+            System.getLogger(AuthentikTestStack.class.getName()).log(System.Logger.Level.WARNING, "blueprint worker logs unavailable");
          }
          throw (e);
       }
@@ -655,28 +661,20 @@ public final class AuthentikTestStack
       try
       {
          TestApi admin = admin();
-         System.err.println("authentik tasks status: " + admin.get("/tasks/tasks/status/").body());
+         System.getLogger(AuthentikTestStack.class.getName()).log(System.Logger.Level.WARNING, "authentik tasks status: " + admin.get("/tasks/tasks/status/").status());
          for(String state : List.of("running", "consumed", "queued", "warning", "error"))
          {
             TestApi.Response tasks = admin.get("/tasks/tasks/?page_size=20&aggregated_status=" + state);
             for(Object o : tasks.results())
             {
                JSONObject task = (JSONObject) o;
-               StringBuilder logs = new StringBuilder();
-               for(Object l : task.optJSONArray("logs") == null ? new org.json.JSONArray() : task.getJSONArray("logs"))
-               {
-                  JSONObject log = (JSONObject) l;
-                  logs.append(" | ").append(log.optString("log_level")).append(": ").append(log.optString("event"))
-                     .append(" ").append(String.valueOf(log.optJSONObject("attributes")).substring(0, Math.min(400, String.valueOf(log.optJSONObject("attributes")).length())));
-               }
-               System.err.println("authentik task [" + state + "] " + task.optString("actor_name") + " uid=" + task.optString("uid") + " mtime=" + task.optString("mtime")
-                  + " eta=" + task.optString("eta") + " retries=" + task.optInt("retries") + logs);
+               System.getLogger(AuthentikTestStack.class.getName()).log(System.Logger.Level.WARNING, "authentik task [" + state + "] " + task.optString("actor_name") + " retries=" + task.optInt("retries"));
             }
          }
       }
       catch(RuntimeException e)
       {
-         System.err.println("authentik task diagnostics unavailable: " + e);
+         System.getLogger(AuthentikTestStack.class.getName()).log(System.Logger.Level.WARNING, "authentik task diagnostics unavailable: " + e.getClass().getSimpleName());
       }
    }
 

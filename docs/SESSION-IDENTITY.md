@@ -5,9 +5,8 @@ production enablement. `AuthentikRefreshingOAuth2Module` connects core OAuth
 authentication to durable bindings and the refreshing mapper. H2/PostgreSQL
 tests exercise native signature verification, cookie/refresh exchange, logout
 and old-token rejection after retention cleanup. A real Authentik-issued-token
-contract verifies current-grant revocation through the adapter. Separate module
-instances share SQL state; independently deployed nodes and interactive browser
-acceptance remain release gates.
+contract verifies current-grant revocation through the adapter. Two local JVMs share PostgreSQL session bindings. Independently deployed
+hosts and interactive browser acceptance remain release gates.
 
 Mirror authorization expires fifteen minutes after the last published scan's
 start time. Incremental reconciliation is scheduled every five minutes so the
@@ -17,10 +16,39 @@ If synchronization stalls beyond the limit, authentication fails closed. Size
 the host and API budget so scans finish within this window; realistic load
 verification remains required before production enablement.
 
+## Session storage failure and recovery
+
+When the session binding table is unavailable, the refreshing adapter rejects
+bearer replay and clears permissions on an existing session during validation.
+Logout raises an error if it cannot persist the revocation. A host must report
+that failure. Clearing the client cookie alone does not revoke a bearer.
+
+After the database recovers, a still-valid bearer can work again if logout
+failed. Retry revocation using the original session identifier through the
+authorized host mechanism and confirm rejection on each host. Avoid recording
+bearer values or session identifiers in logs.
+
+`TokenContractIT.independentProcessesHonorGrantsOutagesAndLogout` exercises this
+sequence with real Authentik and two local JVMs. Each JVM has its own OAuth
+verifier, runtime and connection pool. The test temporarily renames only the
+binding table in a disposable PostgreSQL database. It checks permission removal
+and restoration, logout in both directions, rejection after process replacement,
+and continued access for another credential belonging to the same user. It
+does not simulate a network partition or a database failover.
+
+## App password revocation
+
+With the signed `qqq_token` mapping, the adapter also checks the app password in
+Authentik. This check has its own 60-second cache. A longer response cache
+cannot extend it. Deleting an app password can leave the JWT authenticated
+while the adapter clears all permissions and sets an empty credential scope.
+The live `TokenContractIT` checks the original session and bearer replay after
+61 seconds, with a second app password as the control.
+
 ## Directory API outages
 
 The refreshing adapter reads committed mirror permissions on every request;
-it does not retry the directory API in the request path. This provides the
+it does not retry a directory scan in the request path. This provides the
 mapper's bounded outage fallback without merging old token groups, policies or
 session permissions. H2 and PostgreSQL acceptance tests use native signed OAuth
 verification, force reconciliation API reads to fail, and verify that the failed
@@ -137,8 +165,8 @@ at the verified callback, and cookie resumption never recreates missing bindings
 Repeated binding cannot extend the original deadline. Retention keeps logout
 records for thirty days after binding expiry; the lifetime cap and signed-age
 check prevent a still-signed old bearer from creating a new binding after those
-records are purged. Logout records durable revocation before core
-credential cleanup. Every successful resume and validity check refreshes
+records are purged. Logout attempts durable revocation before core
+credential cleanup. Cleanup also runs when recording revocation fails. Every successful resume and validity check refreshes
 permissions, applying credential restrictions after current grants.
 
 Host permissions must be supplied by current static-group configuration or the

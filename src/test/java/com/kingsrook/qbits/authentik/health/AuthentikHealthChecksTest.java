@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -60,7 +65,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  *******************************************************************************/
 class AuthentikHealthChecksTest
 {
-   private static final String SECRET = "S3NT1NEL-secret";
+   private static final String SECRET = java.util.UUID.randomUUID().toString();
    private AuthentikQBitConfig config;
    private QInstance instance;
 

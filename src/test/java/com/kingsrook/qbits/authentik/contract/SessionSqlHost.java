@@ -1,9 +1,11 @@
 /*
- * Copyright 2026 Kingsrook, LLC
+ * Copyright (c) 2026 Kingsrook, LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+
 package com.kingsrook.qbits.authentik.contract;
 
+import javax.sql.DataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -18,9 +20,12 @@ import com.kingsrook.qqq.backend.core.model.audits.AuditsMetaDataProvider;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
 import com.kingsrook.qqq.backend.core.model.metadata.tables.QTableMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSystemUserSession;
+import com.kingsrook.qqq.backend.module.postgres.model.metadata.PostgreSQLBackendMetaData;
+import com.kingsrook.qqq.backend.module.postgres.model.metadata.PostgreSQLTableBackendDetails;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSBackendMetaData;
 import com.kingsrook.qqq.backend.module.rdbms.model.metadata.RDBMSTableBackendDetails;
 import org.h2.jdbcx.JdbcDataSource;
+import org.postgresql.ds.PGSimpleDataSource;
 
 /*******************************************************************************
  ** Real host SQL mirrors/bindings for live-provider authentication contracts.
@@ -28,7 +33,7 @@ import org.h2.jdbcx.JdbcDataSource;
  ******************************************************************************/
 final class SessionSqlHost implements AutoCloseable
 {
-   private final JdbcDataSource source = new JdbcDataSource();
+   private final DataSource source;
    private final QInstance instance;
    private final AuthentikQBitConfig config;
 
@@ -48,12 +53,41 @@ final class SessionSqlHost implements AutoCloseable
       this.instance = instance;
       this.config = config;
       String owner = "session_contract_" + UUID.randomUUID().toString().replace("-", "");
-      source.setURL("jdbc:h2:mem:" + owner + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
-      source.setUser("sa");
-      source.setPassword("");
+      JdbcDataSource memory = new JdbcDataSource();
+      source = memory;
+      memory.setURL("jdbc:h2:mem:" + owner + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1");
+      memory.setUser("sa");
+      memory.setPassword("");
       config.withLocalBackendName(owner);
       instance.addBackend(new RDBMSBackendMetaData().withName(owner).withVendor(RDBMSBackendMetaData.VENDOR_H2)
-         .withJdbcUrl(source.getURL()).withUsername("sa").withPassword(""));
+         .withJdbcUrl(memory.getURL()).withUsername("sa").withPassword(""));
+      install(owner, includeAdminTables, true);
+   }
+
+   /***************************************************************************
+    ** Two isolated JVMs share only the contract's disposable PostgreSQL database.
+    ** The first creates the schema. A second process must use it as found.
+    ***************************************************************************/
+   SessionSqlHost(QInstance instance, AuthentikQBitConfig config, PGSimpleDataSource postgres, boolean initialize) throws Exception
+   {
+      this.instance = instance;
+      this.config = config;
+      source = postgres;
+      String owner = "replica_" + UUID.randomUUID().toString().replace("-", "");
+      config.withLocalBackendName(owner);
+      PostgreSQLBackendMetaData backend = new PostgreSQLBackendMetaData().withName(owner)
+         .withHostName(postgres.getServerNames()[0]).withPort(postgres.getPortNumbers()[0]).withDatabaseName(postgres.getDatabaseName())
+         .withUsername(postgres.getUser()).withPassword(postgres.getPassword());
+      backend.setJdbcUrl(postgres.getURL());
+      instance.addBackend(backend);
+      install(owner, false, initialize);
+   }
+
+   /***************************************************************************
+    ** Each JVM needs its own QQQ metadata, even when the SQL tables exist.
+    ***************************************************************************/
+   private void install(String owner, boolean includeAdminTables, boolean initialize) throws Exception
+   {
       for(var table : AuthentikSyncTables.all(config))
       {
          enrich(table);
@@ -75,6 +109,10 @@ final class SessionSqlHost implements AutoCloseable
             enrich(table);
             audits.add(table);
          }
+      }
+      if(!initialize)
+      {
+         return;
       }
       try(var connection = source.getConnection(); var statement = connection.createStatement())
       {
@@ -123,7 +161,9 @@ final class SessionSqlHost implements AutoCloseable
       {
          QContext.init(instance, new QSystemUserSession(instance));
          return (new AuthentikMirrorWorker(config, AuthentikActionUtil.forBackend(config.getApiBackendName()))
-            .fullRefresh((snapshot, transaction) -> { }, null, null));
+            .fullRefresh((snapshot, transaction) ->
+            {
+            }, null, null));
       }
       finally
       {
@@ -134,9 +174,11 @@ final class SessionSqlHost implements AutoCloseable
    /***************************************************************************
     ** Map the production migration's physical column/table names.
     ***************************************************************************/
-   private static void enrich(QTableMetaData table)
+   private void enrich(QTableMetaData table)
    {
-      table.withBackendDetails(new RDBMSTableBackendDetails().withTableName(snake(table.getName())));
+      table.withBackendDetails(source instanceof PGSimpleDataSource
+         ? new PostgreSQLTableBackendDetails().withTableName(snake(table.getName()))
+         : new RDBMSTableBackendDetails().withTableName(snake(table.getName())));
       table.getFields().values().forEach(field -> field.setBackendName(snake(field.getName())));
    }
 
@@ -154,6 +196,11 @@ final class SessionSqlHost implements AutoCloseable
    @Override
    public void close() throws Exception
    {
+      if(!(source instanceof JdbcDataSource))
+      {
+         // The owner closes the PostgreSQL container after both replicas exit.
+         return;
+      }
       try(var connection = source.getConnection(); var statement = connection.createStatement())
       {
          statement.execute("DROP ALL OBJECTS");

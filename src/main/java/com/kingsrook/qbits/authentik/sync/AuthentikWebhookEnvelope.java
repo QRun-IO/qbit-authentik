@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -23,8 +28,8 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.Set;
 import java.util.UUID;
-import org.json.JSONObject;
 import com.kingsrook.qbits.authentik.client.AuthentikRedactor;
+import org.json.JSONObject;
 
 /*******************************************************************************
  ** Authenticated, bounded webhook hints. Never persist the original event body:

@@ -40,9 +40,11 @@ From **Preferences â†’ Access tokens**:
 
 | Action | What happens |
 |---|---|
-| **Rotate** | A new key replaces the old one. The description, expiry and scope stay the same. The old key stops working at once. |
+| **Rotate** | A new key replaces the old one. The description, expiry and scope stay the same. Use the new key for the next exchange. |
 | **Extend** | Moves the expiry. The limit counts from today. |
-| **Revoke** | Deletes the token in Authentik. Anything using it stops working at once. |
+| **Revoke** | Deletes the app password in Authentik. You can no longer exchange it for a new JWT. |
+
+**Already issued JWTs.** Deleting an app password leaves the signed JWT in the caller’s hands. A host using the refreshing Authentik mapper and the signed `qqq_token` claim checks whether that password still exists. It can reuse the last positive result for 60 seconds. On the next check after that cache expires, the deleted password grants no permissions. Other hosts may continue accepting an issued JWT until it expires. Rotation alone does not guarantee that every issued JWT loses access.
 
 When the host has configured a scheduler and the optional Alerts delivery adapter, the daily job sends owner reminders in the 7-day and 1-day expiry windows. Delivery channels (bell/email) follow the host’s Alerts configuration. Each window sends once; if first seen within one day, only the urgent window sends. Extending a token through the qbit resets its reminder windows. Without delivery support, the job logs and leaves the reminder pending.
 

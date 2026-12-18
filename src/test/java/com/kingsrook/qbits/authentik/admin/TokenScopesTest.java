@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2026 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * Copyright 2026 Kingsrook, LLC
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -17,6 +22,7 @@
 package com.kingsrook.qbits.authentik.admin;
 
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -30,16 +36,16 @@ import com.kingsrook.qbits.authentik.security.AuthentikTokenScopes.Mode;
 import com.kingsrook.qbits.authentik.security.AuthentikTokenScopes.TokenScope;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.model.metadata.dashboard.QWidgetMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QAppMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.PermissionLevel;
 import com.kingsrook.qqq.backend.core.model.metadata.permissions.QPermissionRules;
 import com.kingsrook.qqq.backend.core.model.metadata.processes.QProcessMetaData;
-import com.kingsrook.qqq.backend.core.model.metadata.dashboard.QWidgetMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.reporting.QReportMetaData;
 import com.kingsrook.qqq.backend.core.model.session.QSession;
 import org.json.JSONObject;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -237,6 +243,9 @@ class TokenScopesTest
       assertThat(t.admin().execute(request).ok()).isFalse();
       assertThat(t.changes()).isEmpty();
    }
+
+
+
    /*******************************************************************************
     ** A long general response cache cannot extend the scope revocation window.
     ** Lookup outages deny, rather than falling back to unrestricted access.
@@ -245,13 +254,17 @@ class TokenScopesTest
    void verificationCacheIsIndependentAndApiFailureDenies() throws QException
    {
       t.config.withListCacheTtlSeconds(3600);
+      AuthentikRuntime runtime = AuthentikRuntime.forBackend(t.config.getApiBackendName());
+      runtime.getResponseCache().setTimeout(Duration.ofHours(1));
+      assertThat(runtime.getTokenScopeCache().getTimeout()).isEqualTo(Duration.ofSeconds(60));
       seed("cached", null);
       QSession session = t.loginAs("sam@example.test").withPermission("post.read");
       JSONObject claims = new JSONObject().put("qqq_token", "cached");
       AuthentikTokenScopes.apply(session, claims);
       assertThat(session.getPermissions()).containsExactly("post.read");
       t.authentik.tokens.get("sam").clear();
-      AuthentikRuntime.forBackend(t.config.getApiBackendName()).getTokenScopeCache().clear();
+      // Exercise natural expiry without sleeping or clearing the general response cache.
+      runtime.getTokenScopeCache().setTimeout(Duration.ZERO);
       AuthentikTokenScopes.apply(session, claims);
       assertThat(session.getPermissions()).isEmpty();
       session.withPermission("post.read");

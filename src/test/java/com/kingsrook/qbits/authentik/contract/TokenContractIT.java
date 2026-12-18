@@ -1,7 +1,8 @@
 /*
- * Copyright 2026 Kingsrook, LLC
+ * Copyright (c) 2026 Kingsrook, LLC
  * SPDX-License-Identifier: Apache-2.0
  */
+
 package com.kingsrook.qbits.authentik.contract;
 
 
@@ -22,6 +23,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import com.github.dockerjava.api.model.ExposedPort;
+import com.github.dockerjava.api.model.PortBinding;
+import com.github.dockerjava.api.model.Ports;
 import com.kingsrook.qbits.authentik.AuthentikFeature;
 import com.kingsrook.qbits.authentik.AuthentikQBitConfig;
 import com.kingsrook.qbits.authentik.AuthentikQBitProducer;
@@ -35,6 +39,7 @@ import com.kingsrook.qbits.authentik.processes.TokenKeyDelivery;
 import com.kingsrook.qbits.authentik.security.IdentityPermission;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
+import com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException;
 import com.kingsrook.qqq.backend.core.model.actions.processes.RunBackendStepOutput;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QueryInput;
 import com.kingsrook.qqq.backend.core.model.metadata.QAuthenticationType;
@@ -54,7 +59,10 @@ import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestReporter;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.testcontainers.DockerClientFactory;
+import org.testcontainers.containers.PostgreSQLContainer;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 
 /*******************************************************************************
@@ -373,20 +381,7 @@ class TokenContractIT
       try(var host = new SessionSqlHost(instance, config))
       {
          assertThat(host.reconcile()).isTrue();
-         var metadata = new com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2AuthenticationMetaData();
-         metadata.setName("authentik-session-contract");
-         metadata.setBaseUrl(stack.baseUrl() + "/application/o/" + AuthentikTestStack.APP_SLUG + "/");
-         metadata.setClientId(AuthentikTestStack.APP_SLUG);
-         metadata.setClientSecret("unused-for-bearer-contract");
-         metadata.setScopes("openid profile email");
-         metadata.setUserSessionTableName(config.applyTablePrefix(com.kingsrook.qbits.authentik.sync.AuthentikSyncTables.USER));
-         metadata.setRedirectStateTableName(config.applyTablePrefix(com.kingsrook.qbits.authentik.sync.AuthentikSyncTables.USER));
-         metadata.setBearerTokensEnabled(true);
-         metadata.setSessionStoreEnabled(false);
-         metadata.setMaxSessionLifetimeSeconds(600);
-         metadata.setCustomizer(new com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference(
-            com.kingsrook.qbits.authentik.permissions.AuthentikRefreshingPermissionMapper.class));
-         instance.withInstanceDefaultAuthentication(metadata);
+         configureBearerAuthentication(instance, config, stack.baseUrl());
          var first = new com.kingsrook.qbits.authentik.permissions.AuthentikRefreshingOAuth2Module();
          var second = new com.kingsrook.qbits.authentik.permissions.AuthentikRefreshingOAuth2Module();
          var request = Map.of("accessToken", token);
@@ -400,9 +395,187 @@ class TokenContractIT
          assertThat(first.isSessionValid(instance, original)).isTrue();
          assertThat(original.getPermissions()).doesNotContain("authentik.users.read.hasAccess");
          first.logout(instance, original.getUuid());
-         org.assertj.core.api.Assertions.assertThatThrownBy(() -> second.createSession(instance, request))
-            .isInstanceOf(com.kingsrook.qqq.backend.core.exceptions.QAuthenticationException.class);
+         assertThatThrownBy(() -> second.createSession(instance, request))
+            .isInstanceOf(QAuthenticationException.class);
       }
+   }
+
+
+
+   /*******************************************************************************
+    ** Delete an app password outside the QBit. The signed bearer must lose all
+    ** access after the scope cache expires, even with a one-hour response cache.
+    *******************************************************************************/
+   @Test
+   void externallyRevokedAppPasswordDeniesExistingBearer() throws Exception
+   {
+      int owner = user("external-revoke");
+      JSONObject role = expect(admin.post("/core/groups/", new JSONObject().put("name", unique("retained-role"))
+         .put("users", new JSONArray().put(owner)).put("attributes", new JSONObject()
+            .put("qqq.io/permissions", new JSONArray().put("authentik.users.read")))), 201);
+      groups.add(role.getString("pk"));
+      String token = subject(owner);
+      String identifier = claims(token).getString("qqq_token");
+      String control = subject(owner);
+      configureQbit(owner, token, 3600);
+      config.withMapperEnabled(true);
+      QInstance instance = QContext.getQInstance();
+      try(var host = new SessionSqlHost(instance, config))
+      {
+         assertThat(host.reconcile()).isTrue();
+         configureBearerAuthentication(instance, config, stack.baseUrl());
+         var first = new com.kingsrook.qbits.authentik.permissions.AuthentikRefreshingOAuth2Module();
+         var second = new com.kingsrook.qbits.authentik.permissions.AuthentikRefreshingOAuth2Module();
+         var request = Map.of("accessToken", token);
+         QSession original = first.createSession(instance, request);
+         assertThat(original.getPermissions()).contains("authentik.users.read.hasAccess");
+         assertThat(original.getCredentialScope().getCredentialId()).isEqualTo(identifier);
+         assertThat(original.getCredentialScope().getTables()).isNull();
+         expect(admin.delete(tokenPath(identifier)), 204);
+         assertThat(admin.get(tokenPath(identifier)).status()).isEqualTo(404);
+
+         // Allow one second beyond the production 60-second cache lifetime.
+         Thread.sleep(Duration.ofSeconds(61));
+         assertThat(first.isSessionValid(instance, original)).isTrue();
+         assertThat(original.getPermissions()).isEmpty();
+         assertThat(original.getCredentialScope().getTables()).isEmpty();
+         assertThat(original.getCredentialScope().getOperationIds()).isEmpty();
+         QSession replay = second.createSession(instance, request);
+         assertThat(replay.getPermissions()).isEmpty();
+         assertThat(replay.getCredentialScope().getTables()).isEmpty();
+         assertThat(second.createSession(instance, Map.of("accessToken", control)).getPermissions())
+            .contains("authentik.users.read.hasAccess");
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Two independent application processes share a PostgreSQL mirror and
+    ** durable bindings. Only the parent reconciles provider changes.
+    *******************************************************************************/
+   @Test
+   void independentProcessesHonorGrantsOutagesAndLogout() throws Exception
+   {
+      int owner = user("replica");
+      JSONObject grants = new JSONObject().put("qqq.io/permissions", new JSONArray().put("authentik.users.read"));
+      JSONObject role = expect(admin.post("/core/groups/", new JSONObject().put("name", unique("replica-read"))
+         .put("users", new JSONArray().put(owner)).put("attributes", grants)), 201);
+      groups.add(role.getString("pk"));
+      String path = "/core/groups/" + role.getString("pk") + "/";
+      try(var database = replicaDatabase())
+      {
+         database.start();
+         var source = new org.postgresql.ds.PGSimpleDataSource();
+         source.setURL(database.getJdbcUrl());
+         source.setUser(database.getUsername());
+         source.setPassword(database.getPassword());
+         String token = subject(owner);
+         String other = subject(owner);
+         configureQbit(owner, token);
+         config.withMapperEnabled(true);
+         QInstance instance = QContext.getQInstance();
+         try(var host = new SessionSqlHost(instance, config, source, true))
+         {
+            assertThat(host.reconcile()).isTrue();
+            configureBearerAuthentication(instance, config, stack.baseUrl());
+            var module = new com.kingsrook.qbits.authentik.permissions.AuthentikRefreshingOAuth2Module();
+            var request = Map.of("accessToken", token);
+            var control = Map.of("accessToken", other);
+            QSession original = module.createSession(instance, request);
+            QSession survivor = module.createSession(instance, control);
+            assertThat(original.getPermissions()).contains(SessionReplica.READ);
+            assertThat(survivor.getPermissions()).contains(SessionReplica.READ);
+            try(var peer = new SessionReplica())
+            {
+               peer.connect(stack, database, token, other);
+               peer.verify(SessionReplica.Check.GRANTED);
+               expect(admin.patch(path, new JSONObject().put("attributes", new JSONObject())), 200);
+               assertThat(host.reconcile()).isTrue();
+               peer.verify(SessionReplica.Check.REMOVED);
+               assertThat(module.isSessionValid(instance, original)).isTrue();
+               assertThat(original.getPermissions()).doesNotContain(SessionReplica.READ);
+               expect(admin.patch(path, new JSONObject().put("attributes", grants)), 200);
+               assertThat(host.reconcile()).isTrue();
+               peer.verify(SessionReplica.Check.GRANTED);
+
+               // Make just the binding table unavailable in this test-owned DB.
+               try(var connection = source.getConnection(); var statement = connection.createStatement())
+               {
+                  statement.execute("ALTER TABLE authentik_session_binding RENAME TO unavailable_binding");
+                  try
+                  {
+                     peer.verify(SessionReplica.Check.UNAVAILABLE);
+                     assertThat(module.isSessionValid(instance, original)).isFalse();
+                     assertThat(original.getPermissions()).isEmpty();
+                     assertThatThrownBy(() -> module.logout(instance, original.getUuid())).isInstanceOf(IllegalStateException.class);
+                  }
+                  finally
+                  {
+                     statement.execute("ALTER TABLE unavailable_binding RENAME TO authentik_session_binding");
+                  }
+               }
+               // The failed logout was not durable. Recover, retry, then verify.
+               peer.verify(SessionReplica.Check.GRANTED);
+               assertThat(module.createSession(instance, request).getPermissions()).contains(SessionReplica.READ);
+               module.logout(instance, original.getUuid());
+               peer.verify(SessionReplica.Check.REVOKED);
+               assertThatThrownBy(() -> module.createSession(instance, request)).isInstanceOf(QAuthenticationException.class);
+               assertThat(module.isSessionValid(instance, survivor)).isTrue();
+               assertThat(survivor.getPermissions()).contains(SessionReplica.READ);
+            }
+            try(var replacement = new SessionReplica())
+            {
+               replacement.connect(stack, database, token, other);
+               replacement.verify(SessionReplica.Check.REVOKED);
+               replacement.verify(SessionReplica.Check.LOGOUT_CONTROL);
+               assertThat(module.isSessionValid(instance, survivor)).isFalse();
+               assertThat(survivor.getPermissions()).isEmpty();
+               assertThatThrownBy(() -> module.createSession(instance, control)).isInstanceOf(QAuthenticationException.class);
+            }
+         }
+      }
+   }
+
+
+
+   /*******************************************************************************
+    ** Own a separate host database. Never change the provider's database.
+    *******************************************************************************/
+   private PostgreSQLContainer<?> replicaDatabase()
+   {
+      return (new PostgreSQLContainer<>(System.getProperty("postgres.test.image", "postgres:16-alpine"))
+         .withDatabaseName("replica_contract").withPassword(UUID.randomUUID().toString())
+         .withCreateContainerCmdModifier(command ->
+         {
+            if(Set.of("localhost", "127.0.0.1").contains(DockerClientFactory.instance().dockerHostIpAddress()))
+            {
+               command.getHostConfig().withPortBindings(new PortBinding(Ports.Binding.bindIp("127.0.0.1"), new ExposedPort(5432)));
+            }
+         }));
+   }
+
+
+
+   /*******************************************************************************
+    ** Use the real discovery endpoint and signature checks for bearer sessions.
+    *******************************************************************************/
+   static void configureBearerAuthentication(QInstance instance, AuthentikQBitConfig config, String url)
+   {
+      var metadata = new com.kingsrook.qqq.backend.core.model.metadata.authentication.OAuth2AuthenticationMetaData();
+      metadata.setName("authentik-session-contract");
+      metadata.setBaseUrl(url + "/application/o/" + AuthentikTestStack.APP_SLUG + "/");
+      metadata.setClientId(AuthentikTestStack.APP_SLUG);
+      metadata.setClientSecret("unused-for-bearer-contract");
+      metadata.setScopes("openid profile email");
+      metadata.setUserSessionTableName(config.applyTablePrefix(com.kingsrook.qbits.authentik.sync.AuthentikSyncTables.USER));
+      metadata.setRedirectStateTableName(config.applyTablePrefix(com.kingsrook.qbits.authentik.sync.AuthentikSyncTables.USER));
+      metadata.setBearerTokensEnabled(true);
+      metadata.setSessionStoreEnabled(false);
+      metadata.setMaxSessionLifetimeSeconds(600);
+      metadata.setCustomizer(new com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference(
+         com.kingsrook.qbits.authentik.permissions.AuthentikRefreshingPermissionMapper.class));
+      instance.withInstanceDefaultAuthentication(metadata);
    }
 
 
@@ -578,18 +751,19 @@ class TokenContractIT
     *******************************************************************************/
    private void configureQbit(int owner, String subject) throws Exception
    {
+      configureQbit(owner, subject, 0);
+   }
+
+
+
+   /*******************************************************************************
+    ** Set the response lifetime before the runtime creates its independent caches.
+    *******************************************************************************/
+   private void configureQbit(int owner, String subject, int responseTtlSeconds) throws Exception
+   {
       MemoryRecordStore.getInstance().reset();
-      config = new AuthentikQBitConfig().withBaseUrl(stack.baseUrl()).withAllowInsecureHttp(true).withApiToken(stack.serviceAccountToken()).withAppKey("kof22-admin")
-         .withListCacheTtlSeconds(0).withGroupCacheTtlSeconds(0).withBulkPacingMillis(0).withLocalBackendName("memory")
-         .withRecoveryEmailStage("kof22-recovery-email")
-         .withFeatures(EnumSet.of(AuthentikFeature.READ, AuthentikFeature.USERS, AuthentikFeature.TOKENS))
-         .withTokenBrokerClientId("qqq-kof22-token-broker").withTokenBrokerClientSecret(AuthentikTestStack.TOKEN_BROKER_CLIENT_SECRET)
-         .withTokenEndpointUrl(stack.baseUrl() + "/application/o/token/").withSubjectTokenSource(session -> subject)
-         .withAppClientId(AuthentikTestStack.APP_SLUG).withAuthentikPublicUrl(stack.baseUrl()).withAppPublicUrl("https://app.example.test");
-      QInstance instance = new QInstance();
-      instance.withInstanceDefaultAuthentication(new QAuthenticationMetaData().withName("mock").withType(QAuthenticationType.MOCK));
-      instance.addBackend(new QBackendMetaData().withName("memory").withBackendType(MemoryBackendModule.class));
-      new AuthentikQBitProducer().withQBitConfig(config).produce(instance);
+      config = tokenConfig(stack.baseUrl(), stack.serviceAccountToken(), subject, responseTtlSeconds);
+      QInstance instance = tokenInstance(config);
       Set<String> permissions = new HashSet<>();
       for(IdentityPermission permission : IdentityPermission.values())
       {
@@ -600,6 +774,36 @@ class TokenContractIT
       session.setPermissions(permissions);
       QContext.init(instance, session);
       TokenKeyDelivery.set((output, key) -> delivered.add(key));
+   }
+
+
+
+   /*******************************************************************************
+    ** Both processes use the same real Authentik service identity.
+    *******************************************************************************/
+   static AuthentikQBitConfig tokenConfig(String url, String serviceToken, String subject, int responseTtlSeconds)
+   {
+      return (new AuthentikQBitConfig().withBaseUrl(url).withAllowInsecureHttp(true).withApiToken(serviceToken).withAppKey("kof22-admin")
+         .withListCacheTtlSeconds(responseTtlSeconds).withGroupCacheTtlSeconds(0).withBulkPacingMillis(0).withLocalBackendName("memory")
+         .withRecoveryEmailStage("kof22-recovery-email")
+         .withFeatures(EnumSet.of(AuthentikFeature.READ, AuthentikFeature.USERS, AuthentikFeature.TOKENS))
+         .withTokenBrokerClientId("qqq-kof22-token-broker").withTokenBrokerClientSecret(AuthentikTestStack.TOKEN_BROKER_CLIENT_SECRET)
+         .withTokenEndpointUrl(url + "/application/o/token/").withSubjectTokenSource(session -> subject)
+         .withAppClientId(AuthentikTestStack.APP_SLUG).withAuthentikPublicUrl(url).withAppPublicUrl("https://app.example.test"));
+   }
+
+
+
+   /*******************************************************************************
+    ** Build metadata in each JVM before attaching the shared SQL backend.
+    *******************************************************************************/
+   static QInstance tokenInstance(AuthentikQBitConfig config) throws Exception
+   {
+      QInstance instance = new QInstance();
+      instance.withInstanceDefaultAuthentication(new QAuthenticationMetaData().withName("mock").withType(QAuthenticationType.MOCK));
+      instance.addBackend(new QBackendMetaData().withName("memory").withBackendType(MemoryBackendModule.class));
+      new AuthentikQBitProducer().withQBitConfig(config).produce(instance);
+      return (instance);
    }
 
 
@@ -778,27 +982,27 @@ class TokenContractIT
       String[] found = { null };
       try
       {
-      AuthentikTestStack.waitFor(AuthentikTestStack.ASYNC_TIMEOUT, "token model_updated event", () ->
-      {
-         //////////////////////////////////////////////////////////////////////
-         // set_key logs model_to_dict(token): identifier, intent, user (key  //
-         // masked), not the usual (app, model_name, pk) model reference      //
-         //////////////////////////////////////////////////////////////////////
-         JSONArray events = admin.getOk("/events/events/?action=model_updated&ordering=-created&page_size=50"
-            + "&username=" + TestApi.encode(AuthentikTestStack.SERVICE_ACCOUNT)).getJSONArray("results");
-         for(int i = 0; i < events.length(); i++)
+         AuthentikTestStack.waitFor(AuthentikTestStack.ASYNC_TIMEOUT, "token model_updated event", () ->
          {
-            JSONObject event = events.getJSONObject(i);
-            JSONObject model = event.getJSONObject("context").optJSONObject("model");
-            if(model != null && (pk.replace("-", "").equals(model.optString("pk").replace("-", "")) || identifier.equals(model.optString("identifier")))
-               && AuthentikTestStack.SERVICE_ACCOUNT.equals(event.getJSONObject("user").optString("username")))
+            //////////////////////////////////////////////////////////////////////
+            // set_key logs model_to_dict(token): identifier, intent, user (key  //
+            // masked), not the usual (app, model_name, pk) model reference      //
+            //////////////////////////////////////////////////////////////////////
+            JSONArray events = admin.getOk("/events/events/?action=model_updated&ordering=-created&page_size=50"
+               + "&username=" + TestApi.encode(AuthentikTestStack.SERVICE_ACCOUNT)).getJSONArray("results");
+            for(int i = 0; i < events.length(); i++)
             {
-               found[0] = event.getString("pk");
-               return (true);
+               JSONObject event = events.getJSONObject(i);
+               JSONObject model = event.getJSONObject("context").optJSONObject("model");
+               if(model != null && (pk.replace("-", "").equals(model.optString("pk").replace("-", "")) || identifier.equals(model.optString("identifier")))
+                  && AuthentikTestStack.SERVICE_ACCOUNT.equals(event.getJSONObject("user").optString("username")))
+               {
+                  found[0] = event.getString("pk");
+                  return (true);
+               }
             }
-         }
-         return (false);
-      });
+            return (false);
+         });
       }
       catch(IllegalStateException e)
       {
@@ -806,7 +1010,7 @@ class TokenContractIT
          for(int i = 0; i < recent.length(); i++)
          {
             JSONObject event = recent.getJSONObject(i);
-            System.err.println("recent event " + event.optString("action") + " user=" + event.optJSONObject("user") + " ctx=" + event.optJSONObject("context"));
+            System.getLogger(TokenContractIT.class.getName()).log(System.Logger.Level.WARNING, "recent event " + event.optString("action"));
          }
          throw (e);
       }
