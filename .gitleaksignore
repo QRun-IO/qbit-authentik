@@ -1,0 +1,5 @@
+# Reviewed historical Gitleaks matches. Each entry is limited to one commit, path, rule and line.
+# Recheck against source before changing an entry. Keep new occurrences visible.
+
+# The provider test returns a common sentinel in simulated token responses.
+3b117cfff49405cd4d1dea5c2572a4330852cd75:src/test/java/com/kingsrook/qbits/authentik/health/AuthentikHealthChecksTest.java:generic-api-key:58

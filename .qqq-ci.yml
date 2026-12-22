@@ -6,10 +6,11 @@ browsers: true
 api_checks: false
 docs_only: false
 release_on_main: false
-release_tag_policy: none
-test_branch_policy: all
+release_tag_policy: stable
+test_branch_policy: non-release
 publish:
-  snapshot: false
-  release_candidate: false
-  release: false
+  snapshot: true
+  release_candidate: true
+  release: true
   asciidoc: false
+release_completion: true

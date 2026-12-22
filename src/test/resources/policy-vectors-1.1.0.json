@@ -1,0 +1,409 @@
+{
+  "comment": [
+    "Golden vectors for policy format 1.1.0 (docs/POLICY-FORMAT.md). Every implementation of the grammar runs these:",
+    "the qbit parser, the Authentik claim validator in greater-goods-authentik-cd, and the Forge catalog tests.",
+    "'universe' is the complete set of permission names that exist. Permission base name = text before the last dot",
+    "(authentik.users.manage.hasAccess has base authentik.users.manage; cdn.purge has no action and is a named permission).",
+    "'hostNames' are the universe entries that are host-declared service names (not table features): they are granted only through the Permission key, never as an Action.",
+    "A Deny of a wildcard or named resource also covers the dotted host names that resource owns (billing_* covers billing_audit.export.run); an Allow prefix never grants them.",
+    "'rawDocuments' (instead of 'documents') are whole documents, for cases about the document itself: a missing or misspelled Statement key, an unknown top-level key.",
+    "'documents' are the Statement arrays of every group the user is in (the merged claim). 'expect.permissions' is compared as a set.",
+    "Resource allows [A-Za-z0-9_]+ and utils_* prefixes (no hyphen); Permission names are dot-separated segments of [A-Za-z0-9_-] (a bare name has no dot).",
+    "Every Allow, exact names included, expands against the universe: a name that is not in it grants nothing at runtime.",
+    "mode 'runtime' = what happens at sign-in; mode 'save' = extra checks the editor runs before writing (zero-match rules).",
+    "A vector with valid=false means the WHOLE merged claim grants nothing."
+  ],
+  "spec": "qqq-iam",
+  "version": "1.1.0",
+  "universe": [
+    "utils_helper.hasAccess",
+    "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
+    "utilsboard.hasAccess",
+    "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
+    "billing_report.hasAccess",
+    "authentik.users.manage.hasAccess",
+    "cdn.purge",
+    "document-generation.print",
+    "ping",
+    "billing_audit.export.run"
+  ],
+  "hostNames": ["authentik.users.manage.hasAccess", "cdn.purge", "document-generation.print", "ping", "billing_audit.export.run"],
+  "vectors": [
+    {
+      "name": "allow-exact-resource",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["read"],"Resource":["billing_invoice"]}]],
+      "expect": {"valid": true, "permissions": ["billing_invoice.read"]}
+    },
+    {
+      "name": "prefix-hasAccess-matches-only-the-underscore-prefix",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["hasAccess"],"Resource":["utils_*"]}]],
+      "expect": {"valid": true, "permissions": ["utils_helper.hasAccess", "utils_log.hasAccess"]}
+    },
+    {
+      "name": "prefix-star-is-five-standard-actions-not-features",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["*"],"Resource":["utils_*"]}]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete"
+      ]}
+    },
+    {
+      "name": "prefix-feature-grants-only-where-registered",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["analyze"],"Resource":["utils_*"]}]],
+      "expect": {"valid": true, "permissions": ["utils_log.analyze"]}
+    },
+    {
+      "name": "deny-subtracts-from-allow-on-same-resource",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["billing_invoice"]},
+        {"Effect":"Deny","Action":["delete"],"Resource":["billing_invoice"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit"
+      ]}
+    },
+    {
+      "name": "deny-in-another-group-wins",
+      "mode": "runtime",
+      "documents": [
+        [{"Effect":"Allow","Action":["*"],"Resource":["billing_*"]}],
+        [{"Effect":"Deny","Action":["*"],"Resource":["billing_report"]}]
+      ],
+      "expect": {"valid": true, "permissions": [
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete"
+      ]}
+    },
+    {
+      "name": "deny-order-does-not-matter",
+      "mode": "runtime",
+      "documents": [
+        [{"Effect":"Deny","Action":["*"],"Resource":["billing_report"]}],
+        [{"Effect":"Allow","Action":["*"],"Resource":["billing_*"]}]
+      ],
+      "expect": {"valid": true, "permissions": [
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete"
+      ]}
+    },
+    {
+      "name": "full-access-minus-denied-prefix-everything-except-billing",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["*"]},
+        {"Effect":"Deny","Action":["*"],"Resource":["billing_*"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
+        "utilsboard.hasAccess",
+        "authentik.users.manage.hasAccess",
+        "cdn.purge", "document-generation.print", "ping"
+      ]}
+    },
+    {
+      "name": "deny-star-removes-features-too",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["*"]},
+        {"Effect":"Deny","Action":["*"],"Resource":["utils_log"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utilsboard.hasAccess",
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
+        "billing_report.hasAccess",
+        "authentik.users.manage.hasAccess",
+        "billing_audit.export.run", "cdn.purge", "document-generation.print", "ping"
+      ]}
+    },
+    {
+      "name": "allow-star-does-not-grant-features-but-full-access-does",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["*"],"Resource":["utils_log"]}]],
+      "expect": {"valid": true, "permissions": [
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete"
+      ]}
+    },
+    {
+      "name": "named-permission-deny-removes-it-from-full-access",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["*"]},
+        {"Effect":"Deny","Permission":["cdn.purge", "authentik.users.manage.hasAccess"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
+        "utilsboard.hasAccess",
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
+        "billing_report.hasAccess", "billing_audit.export.run", "document-generation.print", "ping"
+      ]}
+    },
+    {
+      "name": "named-permission-allow",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":["cdn.purge"]}]],
+      "expect": {"valid": true, "permissions": ["cdn.purge"]}
+    },
+    {
+      "name": "deny-only-document-grants-nothing",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Deny","Action":["*"],"Resource":["billing_*"]}]],
+      "expect": {"valid": true, "permissions": []}
+    },
+    {
+      "name": "permission-hyphenated-name-allow",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":["document-generation.print"]}]],
+      "expect": {"valid": true, "permissions": ["document-generation.print"]}
+    },
+    {
+      "name": "permission-bare-name-allow",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":["ping"]}]],
+      "expect": {"valid": true, "permissions": ["ping"]}
+    },
+    {
+      "name": "permission-hyphenated-deny-removes-it-from-full-access",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["*"]},
+        {"Effect":"Deny","Permission":["document-generation.print", "ping"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
+        "utilsboard.hasAccess",
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
+        "billing_report.hasAccess",
+        "authentik.users.manage.hasAccess",
+        "billing_audit.export.run", "cdn.purge"
+      ]}
+    },
+    {
+      "name": "permission-not-in-universe-grants-nothing-at-runtime",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":["cdn.nuke"]}]],
+      "expect": {"valid": true, "permissions": []}
+    },
+    {
+      "name": "standard-action-the-resource-lacks-is-dropped",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["hasAccess","read"],"Resource":["billing_report"]}]],
+      "expect": {"valid": true, "permissions": ["billing_report.hasAccess"]}
+    },
+    {
+      "name": "host-name-is-not-a-feature",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["purge"],"Resource":["cdn"]}]],
+      "expect": {"valid": false, "error": "unknown action"}
+    },
+    {
+      "name": "permission-with-space-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":["bad name.x"]}]],
+      "expect": {"valid": false, "error": "permission"}
+    },
+    {
+      "name": "permission-with-empty-segment-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Deny","Permission":["cdn..purge"]}]],
+      "expect": {"valid": false, "error": "permission"}
+    },
+    {
+      "name": "permission-with-leading-dot-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Permission":[".purge"]}]],
+      "expect": {"valid": false, "error": "permission"}
+    },
+    {
+      "name": "hyphen-is-not-allowed-in-a-resource",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["read"],"Resource":["document-generation"]}]],
+      "expect": {"valid": false, "error": "resource"}
+    },
+    {
+      "name": "deny-prefix-covers-dotted-host-names",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["*"]},
+        {"Effect":"Deny","Action":["*"],"Resource":["billing_*"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
+        "utilsboard.hasAccess",
+        "authentik.users.manage.hasAccess",
+        "cdn.purge", "document-generation.print", "ping"
+      ]}
+    },
+    {
+      "name": "deny-named-resource-covers-dotted-host-names",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["*"],"Resource":["*"]},
+        {"Effect":"Deny","Action":["*"],"Resource":["billing_audit"]}
+      ]],
+      "expect": {"valid": true, "permissions": [
+        "utils_helper.hasAccess",
+        "utils_log.hasAccess", "utils_log.read", "utils_log.insert", "utils_log.edit", "utils_log.delete", "utils_log.analyze",
+        "utilsboard.hasAccess",
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
+        "billing_report.hasAccess",
+        "authentik.users.manage.hasAccess",
+        "cdn.purge", "document-generation.print", "ping"
+      ]}
+    },
+    {
+      "name": "allow-prefix-does-not-grant-dotted-host-names",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["*"],"Resource":["billing_*"]}]],
+      "expect": {"valid": true, "permissions": [
+        "billing_invoice.hasAccess", "billing_invoice.read", "billing_invoice.insert", "billing_invoice.edit", "billing_invoice.delete",
+        "billing_report.hasAccess"
+      ]}
+    },
+    {
+      "name": "empty-resource-array-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Deny","Action":["*"],"Resource":[]}]],
+      "expect": {"valid": false, "error": "empty"}
+    },
+    {
+      "name": "empty-permission-array-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Deny","Permission":[]}]],
+      "expect": {"valid": false, "error": "empty"}
+    },
+    {
+      "name": "empty-action-array-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":[],"Resource":["billing_invoice"]}]],
+      "expect": {"valid": false, "error": "empty"}
+    },
+    {
+      "name": "missing-statement-key-rejected",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0"}],
+      "expect": {"valid": false, "error": "Statement is required"}
+    },
+    {
+      "name": "misspelled-statement-key-rejected",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0","Statments":[{"Effect":"Deny","Action":["*"],"Resource":["billing_*"]}]}],
+      "expect": {"valid": false, "error": "top-level key"}
+    },
+    {
+      "name": "lowercase-statement-key-rejected",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0","statement":[]}],
+      "expect": {"valid": false, "error": "top-level key"}
+    },
+    {
+      "name": "unknown-top-level-key-rejected",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0","Statement":[],"Extra":true}],
+      "expect": {"valid": false, "error": "top-level key"}
+    },
+    {
+      "name": "statement-must-be-an-array",
+      "mode": "runtime",
+      "rawDocuments": [{"PolicySpec":"qqq-iam","PolicyVersion":"1.1.0","Statement":{}}],
+      "expect": {"valid": false, "error": "Statement"}
+    },
+    {
+      "name": "empty-statement-array-grants-nothing",
+      "mode": "runtime",
+      "documents": [[]],
+      "expect": {"valid": true, "permissions": []}
+    },
+    {
+      "name": "zero-match-prefix-is-empty-at-runtime",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["*"],"Resource":["zzz_*"]}]],
+      "expect": {"valid": true, "permissions": []}
+    },
+    {
+      "name": "zero-match-allow-prefix-rejected-at-save",
+      "mode": "save",
+      "documents": [[{"Effect":"Allow","Action":["*"],"Resource":["zzz_*"]}]],
+      "expect": {"valid": false, "error": "matches nothing"}
+    },
+    {
+      "name": "zero-match-deny-prefix-rejected-at-save",
+      "mode": "save",
+      "documents": [[{"Effect":"Deny","Action":["*"],"Resource":["zzz_*"]}]],
+      "expect": {"valid": false, "error": "matches nothing"}
+    },
+    {
+      "name": "unknown-named-permission-rejected-at-save",
+      "mode": "save",
+      "documents": [[{"Effect":"Deny","Permission":["cdn.nuke"]}]],
+      "expect": {"valid": false, "error": "matches nothing"}
+    },
+    {
+      "name": "prefix-too-short-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["read"],"Resource":["u*"]}]],
+      "expect": {"valid": false, "error": "prefix"}
+    },
+    {
+      "name": "prefix-without-underscore-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["read"],"Resource":["utils*"]}]],
+      "expect": {"valid": false, "error": "prefix"}
+    },
+    {
+      "name": "wildcard-not-at-end-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["read"],"Resource":["*_log"]}]],
+      "expect": {"valid": false, "error": "prefix"}
+    },
+    {
+      "name": "star-resource-requires-star-action-for-deny-too",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Deny","Action":["read"],"Resource":["*"]}]],
+      "expect": {"valid": false, "error": "requires"}
+    },
+    {
+      "name": "permission-and-resource-in-one-statement-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["read"],"Resource":["billing_invoice"],"Permission":["cdn.purge"]}]],
+      "expect": {"valid": false, "error": "Permission"}
+    },
+    {
+      "name": "unknown-effect-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Maybe","Action":["read"],"Resource":["billing_invoice"]}]],
+      "expect": {"valid": false, "error": "Effect"}
+    },
+    {
+      "name": "one-bad-statement-voids-the-document",
+      "mode": "runtime",
+      "documents": [[
+        {"Effect":"Allow","Action":["read"],"Resource":["billing_invoice"]},
+        {"Effect":"Allow","Action":["read"],"Resource":["bad name"]}
+      ]],
+      "expect": {"valid": false, "error": "resource"}
+    },
+    {
+      "name": "one-bad-group-voids-the-whole-merged-claim",
+      "mode": "runtime",
+      "documents": [
+        [{"Effect":"Allow","Action":["*"],"Resource":["*"]}],
+        [{"Effect":"Deny","Action":["*"],"Resource":["billing_*"]}, {"Effect":"Deny","Action":["read"],"Resource":["bad name"]}]
+      ],
+      "expect": {"valid": false, "error": "resource"}
+    },
+    {
+      "name": "other-unknown-statement-keys-rejected",
+      "mode": "runtime",
+      "documents": [[{"Effect":"Allow","Action":["read"],"Resource":["billing_invoice"],"Condition":{"IpAddress":"1.2.3.4"}}]],
+      "expect": {"valid": false, "error": "Condition"}
+    }
+  ]
+}

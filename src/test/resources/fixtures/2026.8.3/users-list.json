@@ -1,0 +1,268 @@
+{
+  "pagination": {
+    "next": 0,
+    "current": 1,
+    "previous": 0,
+    "start_index": 1,
+    "count": 8,
+    "end_index": 8,
+    "total_pages": 1
+  },
+  "autocomplete": {
+    "models": {
+      "authentik_core.user_attributes": {},
+      "authentik_core.user": {
+        "path": {
+          "nullable": false,
+          "options": null,
+          "type": "str"
+        },
+        "is_active": {
+          "nullable": true,
+          "options": null,
+          "type": "bool"
+        },
+        "name": {
+          "nullable": false,
+          "options": null,
+          "type": "str"
+        },
+        "attributes": {
+          "nullable": false,
+          "options": null,
+          "type": "relation",
+          "relation": "authentik_core.user_attributes"
+        },
+        "type": {
+          "nullable": false,
+          "options": [
+            "internal",
+            "external",
+            "service_account",
+            "internal_service_account"
+          ],
+          "type": "str"
+        },
+        "email": {
+          "nullable": false,
+          "options": null,
+          "type": "str"
+        },
+        "username": {
+          "nullable": false,
+          "options": null,
+          "type": "str"
+        }
+      }
+    },
+    "current_model": "authentik_core.user"
+  },
+  "results": [
+    {
+      "roles_obj": [],
+      "last_updated": "2026-10-12T01:15:15.501529Z",
+      "is_active": true,
+      "is_superuser": true,
+      "last_login": null,
+      "password_change_date": "2026-10-12T01:15:15.391962Z",
+      "roles": [],
+      "groups": ["c4e3b3ea-2dca-4f4b-abfe-e83f4784a302"],
+      "avatar": "",
+      "type": "internal",
+      "groups_obj": [{
+        "is_superuser": true,
+        "name": "authentik Admins",
+        "attributes": {},
+        "pk": "c4e3b3ea-2dca-4f4b-abfe-e83f4784a302",
+        "num_pk": 26171
+      }],
+      "uuid": "775c03ef-72db-41d5-a71f-3142948a3182",
+      "uid": "f36b1954a79a34292da5065aa22c92661cbfee796a6683f4550f24ce05d2ea9c",
+      "path": "users",
+      "name": "authentik Default Admin",
+      "attributes": {},
+      "pk": 4,
+      "date_joined": "2026-10-12T01:15:15.366364Z",
+      "email": "akadmin@example.test",
+      "username": "akadmin"
+    },
+    {
+      "roles_obj": [],
+      "last_updated": "2026-10-12T01:15:31.201219Z",
+      "is_active": true,
+      "is_superuser": false,
+      "last_login": null,
+      "password_change_date": "2026-10-12T01:15:31.158880Z",
+      "roles": [],
+      "groups": [],
+      "avatar": "",
+      "type": "internal",
+      "groups_obj": [],
+      "uuid": "50debb28-392e-41dc-a838-3b9f266e854c",
+      "uid": "b85d8f4b476635ed7ce070255951399c81c8a3385f7728ffd63e5c371db88864",
+      "path": "users",
+      "name": "Floor Probe",
+      "attributes": {},
+      "pk": 9,
+      "date_joined": "2026-10-12T01:15:31.158474Z",
+      "email": "",
+      "username": "floor.probe"
+    },
+    {
+      "roles_obj": [],
+      "last_updated": "2026-10-12T01:15:32.607834Z",
+      "is_active": true,
+      "is_superuser": true,
+      "last_login": null,
+      "password_change_date": "2026-10-12T01:15:26.678105Z",
+      "roles": [],
+      "groups": ["c4e3b3ea-2dca-4f4b-abfe-e83f4784a302"],
+      "avatar": "",
+      "type": "internal",
+      "groups_obj": [{
+        "is_superuser": true,
+        "name": "authentik Admins",
+        "attributes": {},
+        "pk": "c4e3b3ea-2dca-4f4b-abfe-e83f4784a302",
+        "num_pk": 26171
+      }],
+      "uuid": "02a868ae-c72a-4272-b621-e0b9f455a1ae",
+      "uid": "5ec4f8d482fa84b43d02d51827dbcac6d160fcd7e058acabfde3cf935e03184a",
+      "path": "users/breakglass",
+      "name": "Break-glass admin",
+      "attributes": {"qqq.io/protected": true},
+      "pk": 8,
+      "date_joined": "2026-10-12T01:15:26.676488Z",
+      "email": "",
+      "username": "kof22-breakglass"
+    },
+    {
+      "roles_obj": [
+        {
+          "name": "qqq-kof22-admin-idadmin",
+          "pk": "f8a6aea0-d491-4fd7-87cd-9764175bb5f2"
+        },
+        {
+          "name": "ak-managed-role--user-7",
+          "pk": "71d5471a-6052-49b9-aa35-59bfa7fd4f6d"
+        }
+      ],
+      "last_updated": "2026-10-12T01:15:26.584286Z",
+      "is_active": true,
+      "is_superuser": false,
+      "last_login": null,
+      "password_change_date": "2026-10-12T01:15:26.571298Z",
+      "roles": [
+        "f8a6aea0-d491-4fd7-87cd-9764175bb5f2",
+        "71d5471a-6052-49b9-aa35-59bfa7fd4f6d"
+      ],
+      "groups": [],
+      "avatar": "",
+      "type": "service_account",
+      "groups_obj": [],
+      "uuid": "7035a7ac-e5f7-4b49-b35b-043d05471854",
+      "uid": "917ea81f617d6f499ff98a9b32cc33d8023569e39f5ec156c1574d3a4c7b5c52",
+      "path": "service-accounts/qqq",
+      "name": "QQQ kof22 Admin identity service",
+      "attributes": {"qqq.io/protected": true},
+      "pk": 7,
+      "date_joined": "2026-10-12T01:15:26.570216Z",
+      "email": "",
+      "username": "qqq-kof22-admin-idadmin"
+    },
+    {
+      "roles_obj": [],
+      "last_updated": "2026-10-12T01:15:35.225848Z",
+      "is_active": true,
+      "is_superuser": false,
+      "last_login": null,
+      "password_change_date": "2026-10-12T01:15:35.181395Z",
+      "roles": [],
+      "groups": ["014cb7a1-8c86-4990-a92c-edf6985939a7"],
+      "avatar": "",
+      "type": "internal",
+      "groups_obj": [{
+        "is_superuser": false,
+        "name": "kof-website-publishers",
+        "attributes": {},
+        "pk": "014cb7a1-8c86-4990-a92c-edf6985939a7",
+        "num_pk": 17275
+      }],
+      "uuid": "806d627d-b4f9-4ccc-abc9-e900555b2294",
+      "uid": "dcc9281974526cbcdab77e51b5fb506584e8e7d954ae55bca93f5760a91cc8dc",
+      "path": "users",
+      "name": "Read Probe 1",
+      "attributes": {},
+      "pk": 10,
+      "date_joined": "2026-10-12T01:15:35.180911Z",
+      "email": "read.probe1@example.test",
+      "username": "read.probe1"
+    },
+    {
+      "roles_obj": [],
+      "last_updated": "2026-10-12T01:15:35.431590Z",
+      "is_active": true,
+      "is_superuser": false,
+      "last_login": null,
+      "password_change_date": "2026-10-12T01:15:35.388242Z",
+      "roles": [],
+      "groups": [],
+      "avatar": "",
+      "type": "internal",
+      "groups_obj": [],
+      "uuid": "9a78e0c0-5514-44c7-9c95-bf8f1d0f6722",
+      "uid": "90f11d41d0bf311145bda65760bd48cfa71a32a90637dc44900157f75eb27d67",
+      "path": "users",
+      "name": "Read Probe 2",
+      "attributes": {},
+      "pk": 11,
+      "date_joined": "2026-10-12T01:15:35.387796Z",
+      "email": "read.probe2@example.test",
+      "username": "read.probe2"
+    },
+    {
+      "roles_obj": [],
+      "last_updated": "2026-10-12T01:15:35.630722Z",
+      "is_active": true,
+      "is_superuser": false,
+      "last_login": null,
+      "password_change_date": "2026-10-12T01:15:35.588222Z",
+      "roles": [],
+      "groups": [],
+      "avatar": "",
+      "type": "internal",
+      "groups_obj": [],
+      "uuid": "22d18ca3-f66b-4f5f-a671-2dceeba29940",
+      "uid": "19ec3e5551d54398faa4d0de1e894e0ad9bba962f77a65eb821e5e1ee387b094",
+      "path": "users",
+      "name": "Read Probe 3",
+      "attributes": {},
+      "pk": 12,
+      "date_joined": "2026-10-12T01:15:35.587830Z",
+      "email": "read.probe3@example.test",
+      "username": "read.probe3"
+    },
+    {
+      "roles_obj": [],
+      "last_updated": "2026-10-12T01:15:36.387682Z",
+      "is_active": false,
+      "is_superuser": false,
+      "last_login": null,
+      "password_change_date": "2026-10-12T01:15:35.806263Z",
+      "roles": [],
+      "groups": [],
+      "avatar": "",
+      "type": "internal",
+      "groups_obj": [],
+      "uuid": "3ae17938-316f-4581-b9b0-3dde5a06c5d8",
+      "uid": "59bb228eca9f1811bf03086191d87a018c52f9b503de895e72c41e8569554061",
+      "path": "users",
+      "name": "Read Probe 4",
+      "attributes": {},
+      "pk": 13,
+      "date_joined": "2026-10-12T01:15:35.805761Z",
+      "email": "read.probe4@example.test",
+      "username": "read.probe4"
+    }
+  ]
+}
